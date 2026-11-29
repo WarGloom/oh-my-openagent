@@ -19,7 +19,7 @@ const chain = {
   fallback_models: [luna, copilot, copilot],
 } as const
 
-function fixture(pluginConfig: OhMyOpenCodeConfig) {
+function fixture(pluginConfig: OhMyOpenCodeConfig, config: Partial<HookDeps["config"]> = {}) {
   const deps: HookDeps = {
     ctx: {
       directory: "/test",
@@ -28,7 +28,7 @@ function fixture(pluginConfig: OhMyOpenCodeConfig) {
         tui: { showToast: async () => {} },
       },
     },
-    config: { ...DEFAULT_CONFIG, enabled: true, max_fallback_attempts: 10 },
+    config: { ...DEFAULT_CONFIG, enabled: true, max_fallback_attempts: 10, ...config },
     options: undefined,
     pluginConfig,
     sessionStates: new Map(),
@@ -47,8 +47,12 @@ function fixture(pluginConfig: OhMyOpenCodeConfig) {
   }
   const controller = createNativeFallbackController(deps)
   const selected: string[] = []
-  const recover = (model: string, error: unknown = { status: 429 }) =>
-    controller.recover({ sessionID: "ses_child", agent, model, error }, async (payload) => {
+  const recover = (
+    model: string,
+    error: unknown = { status: 429 },
+    options?: Pick<Parameters<typeof controller.recover>[0], "isAvailable" | "variant" | "userMessageID">,
+  ) =>
+    controller.recover({ sessionID: "ses_child", agent, model, error, ...options }, async (payload) => {
       selected.push(`${payload.model.providerID}/${payload.model.modelID}`)
     })
   return { controller, recover, selected }
@@ -77,15 +81,15 @@ describe("native controller configured primary recovery", () => {
   test("preserves provider reset deadlines after a manual model switch", async () => {
     using clock = spyOn(Date, "now").mockReturnValue(1_000)
     const f = fixture({ agents: { [agent]: { ...chain, fallback_models: [...chain.fallback_models] } } })
-    await f.recover(primary, { status: 429, retryAfterMs: 86_400_000 })
+    await f.recover(primary, { status: 429, retryAfterMs: 86_400_000 }, { userMessageID: "first" })
     await f.controller.restorePrimary({ sessionID: "ses_child", agent, model: copilot }, async () => {})
-    const recovered = await f.recover(copilot)
+    const recovered = await f.recover(copilot, undefined, { userMessageID: "second" })
     f.controller.forget("ses_child")
     expect(recovered).toBe(true)
     expect(f.selected).toEqual([luna, luna])
   })
   test.each(["agent", "session-category", "agent-category", "agent-primary-category-fallbacks"] as const)(
-    "recovers an untried %s primary before remaining fallbacks",
+    "uses the remaining %s suffix before the untried primary",
     async (source) => {
       // given
       using clock = spyOn(Date, "now").mockReturnValue(1_000)
@@ -106,13 +110,12 @@ describe("native controller configured primary recovery", () => {
 
       // when
       const recovered = await f.recover(luna)
-      expect(f.selected).toEqual([primary])
-      const continued = await f.recover(primary)
-      const exhausted = await f.recover(copilot)
+      const continued = await f.recover(copilot)
+      const exhausted = await f.recover(primary)
 
       // then
       expect([recovered, continued, exhausted]).toEqual([true, true, false])
-      expect(f.selected).toEqual([primary, copilot])
+      expect(f.selected).toEqual([copilot, primary])
       f.controller.forget("ses_child")
     },
   )
@@ -120,7 +123,10 @@ describe("native controller configured primary recovery", () => {
   test("preserves fallback order when the session starts on its configured primary", async () => {
     // given
     using clock = spyOn(Date, "now").mockReturnValue(1_000)
-    const f = fixture({ agents: { [agent]: { ...chain, fallback_models: [...chain.fallback_models] } } })
+    const f = fixture(
+      { agents: { [agent]: { ...chain, fallback_models: [...chain.fallback_models] } } },
+      { cooldown_seconds: 0 },
+    )
 
     // when
     const recovered = await f.recover(primary)
@@ -131,5 +137,42 @@ describe("native controller configured primary recovery", () => {
     expect([recovered, continued, exhausted]).toEqual([true, true, false])
     expect(f.selected).toEqual([luna, copilot])
     f.controller.forget("ses_child")
+  })
+
+  test.each([1, 10])("respects budget %i across the prefix and skips an unavailable active model by position", async (budget) => {
+    const f = fixture(
+      { agents: { [agent]: { fallback_models: [primary, luna, copilot, "openai/gpt-6-luna(high)"] } } },
+      { cooldown_seconds: 0, max_fallback_attempts: budget },
+    )
+    try {
+      await f.recover(luna, undefined, {
+        variant: "low",
+        isAvailable: ({ providerID }) => providerID !== "openai",
+        userMessageID: "first",
+      })
+      await f.recover(copilot, undefined, { userMessageID: "first" })
+      if (budget > 1) {
+        await f.recover(primary, undefined, { userMessageID: "first" })
+        await f.recover(primary, undefined, { userMessageID: "second" })
+      }
+      expect(f.selected).toEqual(budget === 1 ? [copilot] : [copilot, primary, luna])
+    } finally {
+      f.controller.forget("ses_child")
+    }
+  })
+
+  test("does not return to an earlier filtered suffix entry after reaching the prefix", async () => {
+    const last = "fixture/last"
+    const f = fixture({ agents: { [agent]: { fallback_models: [primary, luna, copilot, last] } } })
+    try {
+      const isAvailable = ({ providerID }: { providerID: string }) => providerID !== "github-copilot"
+      await f.recover(luna, undefined, { isAvailable })
+      await f.recover(last, undefined, { isAvailable })
+      const exhausted = await f.recover(primary)
+      expect(exhausted).toBe(false)
+      expect(f.selected).toEqual([last, primary])
+    } finally {
+      f.controller.forget("ses_child")
+    }
   })
 })

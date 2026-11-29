@@ -88,6 +88,7 @@ function fixture(
     },
   })
   cleanups.push(() => {
+    runtime.native?.forget("ses_main")
     for (const call of fake.sessionCalls) {
       if ("sessionID" in call) runtime.native?.forget(call.sessionID)
     }
@@ -867,7 +868,7 @@ describe("native runtime fallback", () => {
     expect(f.fake.sessionCalls.filter((call) => call.kind === "switchModel")).toHaveLength(1)
   })
 
-  test("wraps between expired chain models only up to the native fallback budget", async () => {
+  test("does not revisit exhausted chain entries within one request even with budget left", async () => {
     const f = fixture({
       agents: { sisyphus: { models: ["anthropic/first", "anthropic/second"] } },
       runtime_fallback: { cooldown_seconds: 0, max_fallback_attempts: 5 },
@@ -882,14 +883,8 @@ describe("native runtime fallback", () => {
       )
       decisions.push(result.decision)
     }
-    expect(f.fake.sessionCalls.filter((call) => call.kind === "switchModel").map((call) => call.model.id)).toEqual([
-      "second",
-      "first",
-      "second",
-      "first",
-      "second",
-    ])
-    expect(decisions).toEqual([...Array.from({ length: 5 }, () => ({ retry: true, delay: 0 })), { retry: false }])
+    expect(f.fake.sessionCalls.filter((call) => call.kind === "switchModel").map((call) => call.model.id)).toEqual(["second"])
+    expect(decisions).toEqual([{ retry: true, delay: 0 }, ...Array.from({ length: 5 }, () => ({ retry: false }))])
   })
 
   test.each([
@@ -911,12 +906,15 @@ describe("native runtime fallback", () => {
     )
     await clock.advanceBy(61_000)
     await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_before_reset", prompt: { text: "next" } })
+    const history = f.fake.sessionHistory("ses_main")
+    history.push({ type: "user", id: "msg_before_reset", text: "next", time: { created: Date.now() } })
     const exhausted = await f.fake.triggerRetry(
       retry({ type: "provider.quota", message: "quota exceeded" }, { model: second }),
     )
     expect(exhausted.decision).toEqual({ retry: false })
     expect((await f.fake.context.session.get({ sessionID: "ses_main" })).model?.id).toBe("second")
     await clock.advanceBy(86_339_000)
+    history.push({ type: "user", id: "msg_after_reset", text: "next", time: { created: Date.now() } })
     const restored = await f.fake.triggerRetry(
       retry({ type: "provider.quota", message: "quota exceeded" }, { model: second }),
     )

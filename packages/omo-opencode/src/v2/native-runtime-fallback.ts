@@ -185,6 +185,7 @@ export async function installNativeRuntimeFallback(
   const recover = async (
     input: {
       sessionID: string
+      userMessageID?: string
       agent: string | undefined
       model: string | undefined
       variant?: string
@@ -261,10 +262,16 @@ export async function installNativeRuntimeFallback(
     const host = await hostModels(context)
     if (disposed) return false
     if (input.hostExhausted && isRateLimit(input.error) && !host.isAvailable) return false
+    const userMessageID =
+      input.attempt === undefined
+        ? input.userMessageID
+        : (await context.session.context({ sessionID: input.sessionID })).findLast((message) => message.type === "user")?.id
+    if (disposed) return false
     let superseded = false
     const recovered = await controller.recover(
       {
         ...input,
+        userMessageID,
         variant: input.variant === "default" ? undefined : input.variant,
         error,
         isAvailable: host.isAvailable,
@@ -508,6 +515,7 @@ export async function installNativeRuntimeFallback(
             sessionID,
             kind: compactionTransport ? "compaction" : undefined,
             agent: currentSession.agent,
+            userMessageID: currentHistory.findLast((message) => message.type === "user")?.id,
             model: currentSession.model && `${currentSession.model.providerID}/${currentSession.model.id}`,
             variant: currentSession.model?.variant,
             error: failure,

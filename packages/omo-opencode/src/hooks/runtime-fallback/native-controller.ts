@@ -50,6 +50,7 @@ export function getNativeFallbackModel(sessionID: string): RetryModel | undefine
 
 export type NativeFallbackInput = {
   readonly sessionID: string
+  readonly userMessageID?: string
   readonly agent: string | undefined
   readonly model: string | undefined
   readonly variant?: string
@@ -274,7 +275,7 @@ export function createNativeFallbackController(deps: HookDeps) {
       const agent = input.agent ? getAgentConfigKey(input.agent) : undefined
       const pluginConfig = capture(input.sessionID)
       const allEntries = getRawFallbackModels(input.sessionID, agent, pluginConfig) ?? []
-      const entries = allEntries.filter((entry) => {
+      const eligible = allEntries.filter((entry) => {
         const parsed = parseModelString(typeof entry === "string" ? entry : entry.model)
         if (!parsed) return true
         const modelID = transformModelForProvider(parsed.providerID, parsed.modelID)
@@ -286,10 +287,10 @@ export function createNativeFallbackController(deps: HookDeps) {
         })
         return false
       })
-      const models = flattenToFallbackModelStrings(entries) ?? []
       let state = nativeRecoveryState.states.get(input.sessionID) ?? deps.sessionStates.get(input.sessionID)
+      const reportedModel = stringifyRuntimeModelWithVariant(input.model, input.variant)
       const currentModel =
-        stringifyRuntimeModelWithVariant(input.model, input.variant) ??
+        reportedModel ??
         state?.currentModel ??
         resolveFallbackBootstrapModel({
           sessionID: input.sessionID,
@@ -297,13 +298,12 @@ export function createNativeFallbackController(deps: HookDeps) {
           resolvedAgent: agent,
           pluginConfig,
         }) ??
-        models[0]
+        flattenToFallbackModelStrings(eligible)?.[0]
       if (!state) {
         state = createFallbackState(currentModel)
         deps.sessionStates.set(input.sessionID, state)
-      } else if (!areRuntimeModelsEquivalent(state.currentModel, currentModel)) {
-        state.currentModel = currentModel
-        state.fallbackIndex = models.findIndex((model) => areRuntimeModelsEquivalent(model, currentModel))
+      } else if (reportedModel !== undefined && !areRuntimeModelsEquivalent(state.currentModel, reportedModel)) {
+        state.currentModel = reportedModel
         state.pendingFallbackModel = undefined
       }
       nativeRecoveryState.states.set(input.sessionID, state)
@@ -314,26 +314,37 @@ export function createNativeFallbackController(deps: HookDeps) {
         const deadlines = (state.modelCooldownUntil ??= new Map())
         deadlines.set(identity, Math.max(deadlines.get(identity) ?? 0, Date.now() + resetMs))
       }
-      if (models.length === 0) {
+      let pass = nativeRecoveryState.fallbackPasses.get(input.sessionID)
+      if (!pass || (input.userMessageID !== undefined && input.userMessageID !== pass.userMessageID)) {
+        pass = { userMessageID: input.userMessageID, attempted: [] }
+        nativeRecoveryState.fallbackPasses.set(input.sessionID, pass)
+      }
+      if (pass.exhausted) {
         input.onExhausted?.()
         return false
       }
+      if (!pass.attempted.some((model) => areRuntimeModelsEquivalent(model, state.currentModel)))
+        pass.attempted.push(state.currentModel)
+      const chainModels = flattenToFallbackModelStrings(allEntries) ?? []
+      const chain = allEntries.map((entry, index) => ({ entry, model: chainModels[index] }))
+      const start = chain.findIndex(({ model }) => areRuntimeModelsEquivalent(model, pass.attempted[0]))
+      const ordered = [...chain.slice(start + 1), ...chain.slice(0, Math.max(0, start))]
+      const cursor = ordered.findIndex(({ model }) => model === pass.lastSelected)
+      const { attempted } = pass
+      const entries = ordered.filter(
+        ({ entry, model }, index) =>
+          index > cursor && eligible.includes(entry) && !attempted.some((failed) => areRuntimeModelsEquivalent(model, failed)),
+      )
       const snapshot = snapshotFallbackState(state)
-      if (state.fallbackIndex >= 0) {
-        const currentIndex = allEntries.findIndex((entry) =>
-          areRuntimeModelsEquivalent(typeof entry === "string" ? entry : entry.model, state.currentModel),
-        )
-        if (currentIndex >= 0)
-          state.fallbackIndex =
-            allEntries.slice(0, currentIndex + 1).filter((entry) => entries.includes(entry)).length - 1
-      }
-      const selected = prepareFallback(input.sessionID, state, models, deps.config)
+      state.fallbackIndex = -1
+      const selected = prepareFallback(input.sessionID, state, entries.map(({ model }) => model), deps.config)
       if (!selected.success || !selected.newModel) {
         restoreFallbackState(state, snapshot)
+        if (!selected.maxAttemptsReached) pass.exhausted = true
         input.onExhausted?.()
         return false
       }
-      const entry = entries[state.fallbackIndex]
+      const entry = entries[state.fallbackIndex]?.entry
       const entrySettings = typeof entry === "object" ? entry : undefined
       const runtimeSettings = resolveRuntimeModelSettings(input.sessionID, agent, pluginConfig)
       // Entry settings win over agent/category settings, as in V1 delegated fallback (applyFallbackEntrySettings).
@@ -357,6 +368,7 @@ export function createNativeFallbackController(deps: HookDeps) {
           restoreFallbackState(state, snapshot)
           return applied === "duplicate"
         }
+        pass.lastSelected = selected.newModel
         state.pendingFallbackModel = undefined
         nativeSessionModels.set(input.sessionID, applied ?? payload)
         const requestSettings = {

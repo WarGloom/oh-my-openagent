@@ -8,8 +8,16 @@ type FailureReservation = {
   pending: boolean
 }
 
+type NativeFallbackPass = {
+  readonly userMessageID: string | undefined
+  readonly attempted: string[]
+  lastSelected?: string
+  exhausted?: boolean
+}
+
 type NativeRecoveryState = {
   readonly states: Map<string, FallbackState>
+  readonly fallbackPasses: Map<string, NativeFallbackPass>
   readonly inFlight: Set<string>
   readonly failures: Map<string, FailureReservation>
   readonly models: Map<string, NonNullable<ReturnType<typeof buildRetryModelPayload>>>
@@ -22,11 +30,13 @@ const processState: typeof globalThis & { __omoNativeRecovery?: NativeRecoverySt
 const previousRecoveryState = processState.__omoNativeRecovery
 export const nativeRecoveryState: NativeRecoveryState = previousRecoveryState
   ? Object.assign(previousRecoveryState, {
+      fallbackPasses: previousRecoveryState.fallbackPasses ?? new Map(),
       contentFilterHandoffs: previousRecoveryState.contentFilterHandoffs ?? new Map(),
       contentFilterPending: previousRecoveryState.contentFilterPending ?? new Map(),
     })
   : {
       states: new Map(),
+      fallbackPasses: new Map(),
       inFlight: new Set(),
       failures: new Map(),
       models: new Map(),
@@ -46,6 +56,7 @@ export function isNativeRecoveryPending(sessionID: string): boolean {
 
 export function forgetNativeRecovery(sessionID: string): void {
   nativeRecoveryState.states.delete(sessionID)
+  nativeRecoveryState.fallbackPasses.delete(sessionID)
   nativeRecoveryState.inFlight.delete(sessionID)
   nativeRecoveryState.failures.delete(sessionID)
   nativeRecoveryState.models.delete(sessionID)
