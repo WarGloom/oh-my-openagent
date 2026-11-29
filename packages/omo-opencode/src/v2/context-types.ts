@@ -379,6 +379,7 @@ export type V2TokenUsage = {
 
 export type V2SessionInfo = {
   readonly id: string
+  readonly metadata?: Readonly<Record<string, unknown>>
   readonly permissions?: ReadonlyArray<V2PermissionRule>
   readonly parentID?: string
   readonly projectID: string
@@ -388,7 +389,7 @@ export type V2SessionInfo = {
   readonly cost: number
   readonly tokens: V2TokenUsage
   readonly time: { readonly created: number; readonly updated: number; readonly busy?: number; readonly idle?: number }
-  readonly location: { readonly directory: string }
+  readonly location: Pick<V2Location, "directory" | "workspaceID">
 }
 
 export type V2StructuredError = {
