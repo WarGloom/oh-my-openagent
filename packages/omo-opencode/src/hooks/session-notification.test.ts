@@ -1,11 +1,12 @@
 /// <reference types="bun-types" />
-import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSessionNotification } from "./session-notification"
 import { setMainSession, subagentSessions, _resetForTesting } from "../features/claude-code-session-state"
 import { setContinuationMarkerSource } from "../features/run-continuation-state"
+import { createBtwSideMetadata, BTW_SIDE_METADATA_KEY } from "../features/btw-side/metadata"
 import * as utils from "./session-notification-utils"
 import * as sender from "./session-notification-sender"
 
@@ -72,6 +73,7 @@ function createMockInput(shell: ReturnType<typeof createShellMock>, directory = 
     $: shell,
     client: {
       session: {
+        get: async ({ path }: { path: { id: string } }) => ({ data: { id: path.id } }),
         todo: async () => ({ data: [] }),
       },
     },
@@ -198,6 +200,36 @@ describe("session-notification", () => {
 
     // then - notification should NOT be sent
     expect(notificationCalls).toHaveLength(0)
+  })
+
+  test.each([
+    ["persisted child", { data: { id: "candidate", parentID: "parent" } }],
+    [
+      "persisted hidden side",
+      {
+        id: "candidate",
+        metadata: {
+          [BTW_SIDE_METADATA_KEY]: createBtwSideMetadata({ parentSessionID: "parent", boundaryMessageID: "boundary" }),
+        },
+      },
+    ],
+    ["unsuccessful metadata read", { error: { name: "NotFoundError" } }],
+  ])("does not read notification content or send alerts for %s after reload", async (_name, response) => {
+    // given
+    jest.useFakeTimers()
+    const ctx = createMockPluginInput()
+    const readMessages = mock(async () => [])
+    Object.assign(ctx.client.session, { get: async () => response, messages: readMessages })
+    const hook = createSessionNotification(ctx, { idleConfirmationDelay: 0, skipIfIncompleteTodos: false })
+
+    // when
+    await hook({ event: { type: "session.idle", properties: { sessionID: "candidate" } } })
+    jest.runOnlyPendingTimers()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    // then
+    expect(readMessages).not.toHaveBeenCalled()
+    expect(notificationCalls).toEqual([])
   })
 
   test("should trigger notification for main session when idle", async () => {
@@ -715,10 +747,10 @@ describe("session-notification", () => {
       // when - idle confirmation delay passes deterministically
       jest.advanceTimersByTime(50)
       jest.runOnlyPendingTimers()
-      await Promise.resolve()
+      await new Promise<void>((resolve) => setImmediate(resolve))
 
       // then - notification SHOULD be sent (activity was within grace period, ignored)
-      expect(notificationCalls.length).toBeGreaterThanOrEqual(1)
+      expect(notificationCalls).toHaveLength(1)
     } finally {
       jest.clearAllTimers()
       jest.useRealTimers()

@@ -21,6 +21,7 @@ describe("session-notification input-needed events", () => {
       },
       client: {
         session: {
+          get: async ({ path }: { path: { id: string } }) => ({ data: { id: path.id } }),
           todo: async () => ({ data: [] }),
         },
       },
@@ -92,6 +93,22 @@ describe("session-notification input-needed events", () => {
 
     expect(notificationCalls).toHaveLength(1)
     expect(notificationCalls[0]).toContain("Agent needs permission to continue")
+  })
+
+  test.each([
+    { type: "permission.asked", properties: { sessionID: "worker" } },
+    { type: "tool.execute.before", properties: { sessionID: "worker", tool: "question" } },
+  ])("suppresses $type for an unregistered child", async (event: { type: string; properties: unknown }) => {
+    // given
+    const ctx = createMockPluginInput()
+    Object.assign(ctx.client.session, { get: async () => ({ data: { id: "worker", parentID: "root" } }) })
+    const hook = createSessionNotification(ctx)
+
+    // when
+    await hook({ event })
+
+    // then
+    expect(notificationCalls).toEqual([])
   })
 
   test("lazily detects platform and starts background checks on first idle event", async () => {

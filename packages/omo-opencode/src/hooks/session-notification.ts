@@ -1,5 +1,7 @@
 import type { PluginInput } from "@opencode-ai/plugin"
 import { subagentSessions, getMainSessionID } from "../features/claude-code-session-state"
+import { getBtwSideMetadata } from "../features/btw-side/metadata"
+import { lookupTeamSession } from "../features/team-mode/team-session-registry"
 import { buildReadyNotificationContent } from "./session-notification-content"
 import { type Platform } from "./session-notification-sender"
 import * as sessionNotificationSender from "./session-notification-sender"
@@ -8,6 +10,8 @@ import { hasPendingSessionWork } from "./session-todo-status"
 import { createIdleNotificationScheduler } from "./session-notification-scheduler"
 import { createSessionNotificationInit } from "./session-notification-init"
 import { resolveSessionEventID } from "../shared/event-session-id"
+import { isRecord } from "../shared/record-type-guard"
+import { getV2PluginLocation } from "../v2/create-plugin-input"
 
 interface SessionNotificationConfig {
   title?: string
@@ -43,6 +47,7 @@ export function createSessionNotification(ctx: PluginInput, config: SessionNotif
   }
 
   const sessionNotificationInit = createSessionNotificationInit()
+  const location = getV2PluginLocation(ctx)
   let currentPlatform: Platform | null = null
   let defaultSoundPath = mergedConfig.soundPath
 
@@ -94,7 +99,7 @@ export function createSessionNotification(ctx: PluginInput, config: SessionNotif
     return currentPlatform
   }
 
-  const shouldNotifyForSession = (sessionID: string): boolean => {
+  const shouldNotifyForSession = async (sessionID: string): Promise<boolean> => {
     if (subagentSessions.has(sessionID)) return false
 
     if (mergedConfig.enforceMainSessionFilter) {
@@ -102,7 +107,16 @@ export function createSessionNotification(ctx: PluginInput, config: SessionNotif
       if (mainSessionID && sessionID !== mainSessionID) return false
     }
 
-    return true
+    if (typeof ctx.client.session.get !== "function") return false
+    const response: unknown = await ctx.client.session.get({ path: { id: sessionID } }).catch(() => undefined)
+    if (!isRecord(response) || response.error != null) return false
+    const session = "data" in response ? response.data : response
+    if (!isRecord(session) || session.id !== sessionID || session.parentID != null) return false
+    if (location && (session.directory !== location.directory || session.workspaceID !== location.workspaceID))
+      return false
+    if (isRecord(session.metadata) && getBtwSideMetadata({ metadata: session.metadata })) return false
+
+    return lookupTeamSession(sessionID)?.role !== "member"
   }
 
   return async ({ event }: { event: { type: string; properties?: unknown } }) => {
@@ -120,7 +134,7 @@ export function createSessionNotification(ctx: PluginInput, config: SessionNotif
 
       const platform = ensureNotificationPlatform()
       if (platform === "unsupported") return
-      if (!shouldNotifyForSession(sessionID)) return
+      if (!(await shouldNotifyForSession(sessionID))) return
 
       scheduler.scheduleIdleNotification(sessionID)
       return
@@ -143,7 +157,7 @@ export function createSessionNotification(ctx: PluginInput, config: SessionNotif
 
       const platform = ensureNotificationPlatform()
       if (platform === "unsupported") return
-      if (!shouldNotifyForSession(sessionID)) return
+      if (!(await shouldNotifyForSession(sessionID))) return
 
       scheduler.markSessionActivity(sessionID)
       await sessionNotificationSender.sendSessionNotification(
@@ -168,7 +182,7 @@ export function createSessionNotification(ctx: PluginInput, config: SessionNotif
           if (toolName && QUESTION_TOOLS.has(toolName)) {
             const platform = ensureNotificationPlatform()
             if (platform === "unsupported") return
-            if (!shouldNotifyForSession(sessionID)) return
+            if (!(await shouldNotifyForSession(sessionID))) return
 
             const questionText = getQuestionText(props)
             const message = PERMISSION_HINT_PATTERN.test(questionText)
