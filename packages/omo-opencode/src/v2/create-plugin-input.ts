@@ -55,6 +55,10 @@ export function isV2PluginInput(input: PluginInput): boolean {
   return v2Inputs.has(input)
 }
 
+export function getV2PluginLocation(input: PluginInput): V2PluginContext["location"] | undefined {
+  return nativeContexts.get(input)?.location
+}
+
 function resolveShell(): V1Shell {
   if (typeof Bun !== "undefined") return Bun.$ as unknown as V1Shell
   return (() => {
