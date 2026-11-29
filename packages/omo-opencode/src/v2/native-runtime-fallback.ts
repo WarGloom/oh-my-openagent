@@ -97,6 +97,7 @@ export async function installNativeRuntimeFallback(
   const controller = controllers.get(hooks)
   if (!controller) return undefined
   let disposed = false
+  const compactionModels = new Map<string, V2ModelRef>()
   controller.setCurrentConnections(async () => {
     const connections = new Map<string, string>()
     try {
@@ -148,7 +149,13 @@ export async function installNativeRuntimeFallback(
       }),
   })
   const watchdogRegistration = await context.session.hook("model.request", (event) => {
+    if (disposed) return
+    if (event.kind === "compaction") {
+      compactionModels.set(event.sessionID, event.model)
+      return
+    }
     if (event.kind !== "primary") return
+    compactionModels.delete(event.sessionID)
     controller.capture(event.sessionID)
     watchdog.start(event.sessionID, controller.timeouts(`${event.model.providerID}/${event.model.id}`).firstProgressMs)
   })
@@ -190,9 +197,15 @@ export async function installNativeRuntimeFallback(
     },
     apply: (model: V2ModelRef) => Promise<void | "declined" | "duplicate">,
   ): Promise<boolean> => {
-    if ((input.kind !== undefined && input.kind !== "primary") || (isRateLimit(input.error) && !input.hostExhausted))
+    const compactionTransport =
+      input.attempt === undefined && input.kind === "compaction" && input.error.type === "provider.transport"
+    if (
+      (input.kind !== undefined && input.kind !== "primary" && !compactionTransport) ||
+      (isRateLimit(input.error) && !input.hostExhausted)
+    )
       return false
-    const error = classifierError(input.error)
+    const classified = classifierError(input.error)
+    const error = compactionTransport ? { ...classified, data: { ...classified.data, isRetryable: true } } : classified
     const errorType = classifyErrorType(error)
     const retryable = isRetryableError(error, controller.retryOnErrors)
     const details = {
@@ -407,6 +420,12 @@ export async function installNativeRuntimeFallback(
       if (typeof data !== "object" || data === null || !("sessionID" in data) || typeof data.sessionID !== "string")
         return false
       const sessionID = data.sessionID
+      if (
+        event.type === "session.execution.succeeded" ||
+        event.type === "session.execution.interrupted" ||
+        event.type === "session.deleted"
+      )
+        compactionModels.delete(sessionID)
       if (event.type === "session.deleted") {
         controller.forget(sessionID)
         SessionCategoryRegistry.remove(sessionID)
@@ -428,10 +447,12 @@ export async function installNativeRuntimeFallback(
         !("type" in error) ||
         typeof error.type !== "string" ||
         !("message" in error) ||
-        typeof error.message !== "string" ||
-        ("kind" in error && typeof error.kind === "string" && error.kind !== "primary")
+        typeof error.message !== "string"
       )
         return false
+      const kind = "kind" in error && typeof error.kind === "string" ? error.kind : undefined
+      const compactionTransport = kind === "compaction" && error.type === "provider.transport"
+      if (kind !== undefined && kind !== "primary" && !compactionTransport) return false
       const response = "response" in error ? error.response : undefined
       const failure = {
         type: error.type,
@@ -472,9 +493,20 @@ export async function installNativeRuntimeFallback(
         }
         const currentSession = await context.session.get({ sessionID })
         if (disposed) return false
+        // A dedicated compaction model would not change when the selected session model changes.
+        if (compactionTransport) {
+          const served = compactionModels.get(sessionID)
+          if (
+            !served ||
+            served.providerID !== currentSession.model?.providerID ||
+            served.id !== currentSession.model.id
+          )
+            return false
+        }
         const recovered = await recover(
           {
             sessionID,
+            kind: compactionTransport ? "compaction" : undefined,
             agent: currentSession.agent,
             model: currentSession.model && `${currentSession.model.providerID}/${currentSession.model.id}`,
             variant: currentSession.model?.variant,

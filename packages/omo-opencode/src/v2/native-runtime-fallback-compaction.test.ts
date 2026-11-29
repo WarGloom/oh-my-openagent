@@ -115,3 +115,61 @@ test.each(["retry", "terminal"] as const)("compaction %s failures preserve the s
     runtime.dispose?.()
   }
 })
+
+test.each([
+  {
+    scenario: "the selected model failed and another candidate is eligible",
+    available: true,
+    auxiliary: false,
+    recover: true,
+  },
+  {
+    scenario: "the selected model failed and the chain is exhausted",
+    available: false,
+    auxiliary: false,
+    recover: false,
+  },
+  { scenario: "a dedicated compaction model failed", available: true, auxiliary: true, recover: false },
+])("terminal compaction reset: $scenario", async ({ available, auxiliary, recover }) => {
+  // given
+  const sessionID = "ses_compaction_reset"
+  const model = { providerID: "fixture", id: "broken" }
+  const fallback = { providerID: "fixture", id: "healthy" }
+  const error = { type: "provider.transport", kind: "compaction" as const, message: "read ECONNRESET" }
+  const fake = createFakePluginContext({
+    sessionAgent: "sisyphus",
+    sessionInfo: { model },
+    sessionMessages: [{ type: "idle", id: "msg_failed", outcome: "failed", error, time: { created: 1 } }],
+  })
+  const input = createPluginInput(fake.context, { tracker: createSessionTracker(), warn: () => {} })
+  const runtime = createRuntimeFallbackHook(input, {
+    pluginConfig: OhMyOpenCodeConfigSchema.parse({
+      agents: { sisyphus: { models: available ? ["fixture/broken", "fixture/healthy"] : ["fixture/broken"] } },
+    }),
+    config: { enabled: true, timeout_seconds: 0, notify_on_fallback: false },
+  })
+  const hooks: Hooks = {}
+  bindNativeRuntimeFallback(hooks, runtime)
+  const installed = await installNativeRuntimeFallback(fake.context, hooks)
+  if (!installed) throw new Error("Native fallback was not installed")
+  try {
+    await fake.triggerModelRequest({
+      sessionID,
+      agent: "sisyphus",
+      model: auxiliary ? { providerID: "fixture", id: "dedicated-summary" } : model,
+      kind: "compaction",
+      headers: {},
+    })
+    // when
+    const event = { type: "session.execution.failed", data: { sessionID, error } }
+    const handled = await Promise.all([installed.beforeEvent(event), installed.beforeEvent(event)])
+    // then
+    expect(handled).toEqual([recover, recover])
+    expect((await fake.context.session.get({ sessionID })).model).toEqual(recover ? fallback : model)
+    expect(fake.sessionCalls.map((call) => call.kind)).toEqual(recover ? ["switchModel", "synthetic"] : [])
+  } finally {
+    runtime.native?.forget(sessionID)
+    await installed.dispose()
+    runtime.dispose?.()
+  }
+})
