@@ -1,10 +1,10 @@
 import { readFileSync, existsSync } from "fs"
 import { join } from "path"
-import { homedir } from "os"
+import { userHomeDir } from "@oh-my-opencode/utils/home-directory"
 import { getSystemMcpServerNames } from "../features/claude-code-mcp-loader"
 
 function isOpencodeSerenaAvailable(): boolean {
-  const xdgConfig = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
+  const xdgConfig = process.env.XDG_CONFIG_HOME || join(userHomeDir(), ".config")
   const candidates = [
     join(process.cwd(), "opencode.json"),
     join(process.cwd(), "opencode.jsonc"),

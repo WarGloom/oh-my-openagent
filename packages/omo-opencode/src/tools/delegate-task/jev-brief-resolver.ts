@@ -1,6 +1,6 @@
 import { constants } from "node:fs"
 import { lstat, open, realpath } from "node:fs/promises"
-import { homedir } from "node:os"
+import { userHomeDir } from "@oh-my-opencode/utils/home-directory"
 import { basename, isAbsolute, relative, resolve, sep } from "node:path"
 
 export const JEV_STATE_BUILDER_VERSION = "study-v2-parent-tree-briefs-v1"
@@ -34,7 +34,7 @@ export async function resolveJevBriefs(
   if (!paths.length) return { texts, status: "none", reasons: [...reasons] }
   const root = await realpath(directory)
   for (const path of new Set(paths)) {
-    const target = resolve(path.startsWith("~/") ? homedir() : root, path.startsWith("~/") ? path.slice(2) : path)
+    const target = resolve(path.startsWith("~/") ? userHomeDir() : root, path.startsWith("~/") ? path.slice(2) : path)
     if (!inside(root, target)) {
       reasons.add("outside_root")
       continue

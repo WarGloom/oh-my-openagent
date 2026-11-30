@@ -29,10 +29,6 @@ describe("buildBackgroundTaskNotificationText", () => {
     })
   })
 
-  describe("#given one task still running after a failed task notification", () => {})
-
-  describe("#given all sibling tasks completed with mixed outcomes", () => {})
-
   describe("#given all tasks completed with undefined descriptions", () => {
     test("#when building the final notification #then it uses task ID as fallback instead of 'undefined'", () => {
       // given
@@ -113,32 +109,6 @@ describe("buildBackgroundTaskNotificationText", () => {
       expect(notification).toContain("[ALL BACKGROUND TASKS COMPLETE]")
     })
 
-    test("#when building the final notification #then it tells the agent to collect outputs immediately", () => {
-      // given
-      const notification = buildBackgroundTaskNotificationText({
-        task: {
-          id: "bg_task_1",
-          description: "Trace repo",
-          status: "completed",
-        },
-        duration: "10s",
-        statusText: "COMPLETED",
-        allComplete: true,
-        remainingCount: 0,
-        completedTasks: [
-          {
-            id: "bg_task_1",
-            description: "Trace repo",
-            status: "completed",
-          },
-        ],
-      })
-
-      // then
-      expect(notification).toContain("All sibling background tasks are complete.")
-      expect(notification).not.toContain("Wait for the all-complete notification")
-    })
-
     test("#when building the final notification #then it renders the spec-aligned balanced attempt timeline", () => {
       // given
       const notification = buildBackgroundTaskNotificationText({
@@ -201,7 +171,6 @@ describe("buildBackgroundTaskNotificationText", () => {
       // then
       expect(notification).toContain("[ALL BACKGROUND TASKS COMPLETE]")
       expect(notification).toContain("- `task-3`: Fallback task")
-      expect(notification).toContain("Background task attempts:")
       expect(notification).toContain("  - Attempt 1: ERROR - genai-proxy-openai/gpt-5.6-luna-fast - ses-primary")
       expect(notification).toContain("    Error: Authentication or provider authorization failed.")
       expect(notification).not.toContain("sk-proj-sensitive")

@@ -9,7 +9,6 @@ export {
   getRuntimeFallbackRetryableSignal,
   getNextFallback,
   hasMoreFallbacks,
-  selectFallbackProviderWithCache,
 } from "@oh-my-opencode/model-core"
 
 export function selectFallbackProvider(providers: string[], preferredProviderID?: string): string {

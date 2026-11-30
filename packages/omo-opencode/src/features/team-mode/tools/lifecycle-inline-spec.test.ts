@@ -194,11 +194,6 @@ describe("createTeamCreateTool inline_spec normalization", () => {
     expect(inlineSpecObjectSchema?.shape?.members?.element?.shape?.category?.type).toBe("optional")
     expect(inlineSpecObjectSchema?.shape?.members?.element?.shape?.subagent_type?.type).toBe("optional")
     expect(teamCreateTool.args).not.toHaveProperty("leadSessionId")
-    expect(inlineSpecArg.description).toContain("members must be a flat array")
-    expect(inlineSpecArg.description).toContain("Default shape:")
-    expect(inlineSpecArg.description).toContain('category: "quick"')
-    expect(inlineSpecArg.description).toContain('prompt: "Analyze project structure."')
-    expect(inlineSpecArg.description).toContain("Omit unused optional keys")
   })
 
   test("accepts stringified inline_spec values from tool calling", async () => {

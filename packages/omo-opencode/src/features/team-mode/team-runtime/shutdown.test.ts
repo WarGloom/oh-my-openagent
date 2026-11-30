@@ -414,6 +414,36 @@ describe("team-runtime shutdown", () => {
       await expect(loadRuntimeState(fixture.teamRunId, fixture.config)).rejects.toThrow()
     })
 
+  test("#given a member worktreePath the team did not create #when deleteTeam runs #then that directory and its files survive (#11072)", async () => {
+    // given
+    const fixture = await createFixture()
+    temporaryDirectories.push(fixture.baseDir)
+    const existing = path.join(fixture.baseDir, "user-checkout")
+    await mkdir(existing, { recursive: true })
+    await writeFile(path.join(existing, "work.txt"), "unpushed work")
+    await transitionRuntimeState(
+      fixture.teamRunId,
+      (runtimeState) => ({
+        ...runtimeState,
+        members: runtimeState.members.map((member) =>
+          member.name === "member-a" ? { ...member, worktreePath: existing } : member,
+        ),
+      }),
+      fixture.config,
+    )
+    await updateMemberStatuses(fixture.teamRunId, fixture.config, {
+      "member-a": "shutdown_approved",
+      "member-b": "shutdown_approved",
+    })
+
+    // when
+    const result = await deleteTeam(fixture.teamRunId, fixture.config)
+
+    // then
+    expect(result.removedWorktrees).not.toContain(existing)
+    expect(await readFile(path.join(existing, "work.txt"), "utf8")).toBe("unpushed work")
+  })
+
   test("#given a team run is tracked for session cleanup #when deleteTeam succeeds #then it unregisters the run", async () => {
     // given
     const fixture = await createFixture()
@@ -680,8 +710,8 @@ describe("team-runtime shutdown", () => {
     // then
     expect(cancelTaskMock).toHaveBeenCalledTimes(2)
     expect(runtimeStatusesDuringCancellation).toEqual([
-      { teamStatus: "active", memberStatuses: ["running", "idle"] },
-      { teamStatus: "active", memberStatuses: ["running", "idle"] },
+      { teamStatus: "deleting", memberStatuses: ["running", "idle"] },
+      { teamStatus: "deleting", memberStatuses: ["running", "idle"] },
     ])
   })
 

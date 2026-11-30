@@ -8,7 +8,7 @@ import {
   realpathSync,
   type Stats,
 } from "node:fs"
-import { homedir } from "node:os"
+import { userHomeDir } from "@oh-my-opencode/utils/home-directory"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { resolveAccountHomeDir, resolveHomeDir } from "@oh-my-opencode/omo-config-core"
@@ -91,7 +91,7 @@ export function migrateLegacyWorkspaceDirectory(directory: string): LegacyWorksp
   // The only home-level legacy entry, ~/.sisyphus/rules, is still read in place by the rules engine.
   // Every spelling of "home": HOME/USERPROFILE (the config loader's user layer), os.homedir(), and the
   // account home the config loader also treats as a boundary. Any of them can be the OmO home.
-  const homes = new Set([resolveHomeDir(), homedir(), resolveAccountHomeDir()].map(canonicalPath))
+  const homes = new Set([resolveHomeDir(), userHomeDir(), resolveAccountHomeDir()].map(canonicalPath))
   if (homes.has(canonicalPath(directory))) {
     return { migrated: false, skipped: [] }
   }

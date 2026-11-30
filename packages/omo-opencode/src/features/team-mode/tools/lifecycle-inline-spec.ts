@@ -24,7 +24,7 @@ function omitEmptyStringArgs(rawArgs: unknown): unknown {
   return Object.fromEntries(Object.entries(rawArgs).filter(([, value]) => value !== ""))
 }
 
-export const TeamCreateArgsSchema = z.preprocess(
+const TeamCreateArgsSchema = z.preprocess(
   omitEmptyStringArgs,
   z
     .object({

@@ -3,7 +3,7 @@
 // allow: SIZE_OK - team runtime creation tests share filesystem and tmux mock state; this release adds small lock/spawn coverage and future edits should split by runtime phase.
 
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { access, mkdtemp, readdir, rm } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -441,7 +441,16 @@ describe("createTeamRun", () => {
     const firstPrompt = (launchMock.mock.calls as Array<[LaunchInput]>)[0]?.[0].prompt ?? ""
 
     // then
-    expect(firstPrompt).toContain("Lead-only tools you must NOT call")
+    const forbiddenSection = firstPrompt.slice(firstPrompt.indexOf("## Lead-only tools"))
+    for (const leadOnlyTool of [
+      "team_shutdown_request",
+      "team_delete",
+      "team_approve_shutdown",
+      "team_reject_shutdown",
+    ]) {
+      expect(forbiddenSection).toContain(`\`${leadOnlyTool}\``)
+    }
+    expect(firstPrompt.slice(0, firstPrompt.indexOf("## Lead-only tools"))).not.toContain("team_delete")
   })
 
   test("rolls back launched members in reverse order when a later spawn fails", async () => {
@@ -540,6 +549,43 @@ describe("createTeamRun", () => {
     expect(await pathExists(path.resolve(baseDir, "./worktrees/member-1"))).toBe(false)
     expect(await pathExists(path.resolve(baseDir, "./worktrees/member-2"))).toBe(false)
     expect(nativeRemovals.sort()).toEqual([1, 2].map((index) => path.join(baseDir, `worktrees/member-${index}`)))
+  })
+
+  test("keeps an existing directory when the native worktree host refuses it (#11072)", async () => {
+    // given
+    const baseDir = await mkdtemp(path.join(tmpdir(), "team-runtime-existing-worktree-"))
+    temporaryDirectories.push(baseDir)
+    const created = path.join(baseDir, "worktrees/member-1")
+    const existing = path.join(baseDir, "worktrees/member-2")
+    await mkdir(existing, { recursive: true })
+    await writeFile(path.join(existing, "work.txt"), "unpushed work")
+    const { manager } = createManager(baseDir, async () => ({
+      id: "task-1",
+      sessionId: "session-1",
+      status: "running",
+    }) as BackgroundTask)
+    bindNativeTeamWorktrees(manager, {
+      create: async (directory) => {
+        await mkdir(directory)
+        return { projectID: "native-project", directory }
+      },
+      inspect: async (identity) => ({ directory: identity.directory, exists: true }),
+      remove: async (identity) => rm(identity.directory, { recursive: true }),
+    })
+
+    // when
+    const result = createTeamRun(
+      createSpec(2, true),
+      "lead-session",
+      createContext(baseDir, manager),
+      createConfig(baseDir, 1),
+      manager,
+    )
+
+    // then
+    await expect(result).rejects.toMatchObject({ cleanupReport: { removedWorktrees: [created] } })
+    expect(await readFile(path.join(existing, "work.txt"), "utf8")).toBe("unpushed work")
+    expect(await pathExists(created)).toBe(false)
   })
 
   test("passes the resolved worktree path as cwd to launch", async () => {

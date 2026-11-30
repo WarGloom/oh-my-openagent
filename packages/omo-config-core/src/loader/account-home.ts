@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
-import { homedir, userInfo } from "node:os"
+import { userInfo } from "node:os"
+import { userHomeDir } from "@oh-my-opencode/utils/home-directory"
 
 export function parsePasswdHome(passwd: string, uid: number): string | undefined {
   for (const line of passwd.split(/\r?\n/)) {
@@ -31,7 +32,7 @@ function readAccountHome(): string {
     return userInfo().homedir
   } catch {
     try {
-      return homedir()
+      return userHomeDir({})
     } catch {
       return process.env.HOME ?? process.env.USERPROFILE ?? "."
     }

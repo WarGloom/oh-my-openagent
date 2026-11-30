@@ -2,7 +2,6 @@ import type { AvailableCategory, AvailableSkill } from "../../agents/dynamic-age
 import { getAgentConfigKey } from "../../shared/agent-display-names"
 import { truncateDescription } from "../../shared/truncate-description"
 export {
-  BUILTIN_CATEGORY_REQUIRES_MODEL,
   builtinCategoryGateModels,
   categoryGateServedModels,
   CATEGORY_DESCRIPTIONS,
@@ -18,7 +17,7 @@ export {
  * Hyperplan handoffs are a formalization-only exception to that context-gathering protocol.
  * Also MANDATES dependency graphs, parallel execution analysis, and category+skill recommendations.
  */
-export const PLAN_AGENT_SYSTEM_PREPEND_STATIC_BEFORE_SKILLS = `<system>
+const PLAN_AGENT_SYSTEM_PREPEND_STATIC_BEFORE_SKILLS = `<system>
 HYPERPLAN HANDOFF EXCEPTION:
 If the request contains \`<hyperplan-handoff>\`, skip the context-gathering protocol below. Hyperplan has already completed independent analysis, cross-attack, defense, and distillation. Treat the provided bundle as authoritative and produce the executable plan directly.
 Do NOT launch explore, librarian, Metis, Momus, Oracle, or other review/research agents for a \`<hyperplan-handoff>\` unless an explicit Open Question cannot be represented as a user-input gate in the plan.
@@ -130,7 +129,7 @@ FOR EVERY TASK, YOU MUST RECOMMEND:
 2. Which SKILLS to load for the delegated agent
 `
 
-export const PLAN_AGENT_SYSTEM_PREPEND_STATIC_AFTER_SKILLS = `### REQUIRED OUTPUT FORMAT
+const PLAN_AGENT_SYSTEM_PREPEND_STATIC_AFTER_SKILLS = `### REQUIRED OUTPUT FORMAT
 
 For EACH task, include a recommendation block:
 
@@ -310,10 +309,7 @@ function renderPlanAgentSkillRows(skills: AvailableSkill[]): string[] {
   })
 }
 
-export function buildPlanAgentSkillsSection(
-  categories: AvailableCategory[] = [],
-  skills: AvailableSkill[] = [],
-): string {
+function buildPlanAgentSkillsSection(categories: AvailableCategory[] = [], skills: AvailableSkill[] = []): string {
   const categoryRows = renderPlanAgentCategoryRows(categories)
   const skillRows = renderPlanAgentSkillRows(skills)
 
@@ -364,7 +360,7 @@ export function isPlanAgent(agentName: string | undefined): boolean {
  * Injected into the plan system prompt and read back by fetchSyncResult so the
  * deliverable turn is selected explicitly rather than by recency.
  */
-export const PLAN_DELIVERABLE_TAG = "plan"
+const PLAN_DELIVERABLE_TAG = "plan"
 
 /**
  * Resolve the deliverable envelope tag an agent is expected to emit, or undefined

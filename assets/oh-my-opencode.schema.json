@@ -10131,6 +10131,12 @@
           "type": "integer",
           "minimum": 500,
           "maximum": 9007199254740991
+        },
+        "lead_fyi_wake_delay_seconds": {
+          "description": "Seconds before waking a V2 lead for undelivered FYI messages. Zero wakes immediately.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483
         }
       },
       "additionalProperties": false
