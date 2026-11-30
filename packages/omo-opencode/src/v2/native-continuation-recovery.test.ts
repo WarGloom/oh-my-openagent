@@ -16,7 +16,7 @@ describe("native task entrypoint retained continuation", () => {
     "durable",
     "restart",
     "reload-variant",
-    "reload-switch",
+    "reload-default-switch",
     "reload-chain",
     "error-durable",
     "error-restart",
@@ -43,7 +43,7 @@ describe("native task entrypoint retained continuation", () => {
     }
     if (
       source === "reload-variant" ||
-      source === "reload-switch" ||
+      source === "reload-default-switch" ||
       source === "reload-chain" ||
       source === "error-chain"
     ) {
@@ -54,8 +54,8 @@ describe("native task entrypoint retained continuation", () => {
       const model =
         source === "reload-variant"
           ? { providerID: "test", id: "model", variant: "max" }
-          : { providerID: "switched", id: "model2", variant: "high" }
-      const previous = { providerID: "test", id: "model", variant: "max" }
+          : { providerID: "switched", id: "model2", variant: source === "reload-default-switch" ? undefined : "high" }
+      const previous = { providerID: "test", id: "model", variant: source === "reload-default-switch" ? "default" : "max" }
       const intermediate = { providerID: "test", id: "intermediate", variant: "medium" }
       const created = f.retained.startedAt?.getTime() ?? 0
       if (source === "reload-chain" || source === "error-chain")
@@ -78,7 +78,7 @@ describe("native task entrypoint retained continuation", () => {
         `background-task/${encodeURIComponent(f.context.location.directory)}/${f.task.id}`,
         encodeBackgroundTask({
           ...f.retained,
-          model: { ...f.retained.model, providerID: "test", modelID: "model", reasoning: "max" },
+          model: source === "reload-default-switch" ? f.retained.model : { providerID: "test", modelID: "model", reasoning: "max" },
         }),
       )
       const lifecycle = new V2BackgroundLifecycle(f.context, storage)
@@ -115,7 +115,7 @@ describe("native task entrypoint retained continuation", () => {
       id: f.task.id,
       sessionId: f.task.sessionId,
       model:
-        source === "reload-switch" || source === "reload-chain" || source === "error-chain"
+        source === "reload-default-switch" ? { providerID: "switched", modelID: "model2", variant: undefined } : source === "reload-chain" || source === "error-chain"
           ? { providerID: "switched", modelID: "model2", variant: "high" }
           : f.retained.model,
       decisionId: f.retained.decisionId,

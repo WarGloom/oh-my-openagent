@@ -9,7 +9,7 @@ function retainedVariant(
   model: { readonly variant?: string; readonly reasoning?: string } | undefined,
 ): string | undefined {
   const selected = model?.variant ?? model?.reasoning
-  if (selected === undefined) return undefined
+  if (selected === undefined || selected === "default") return undefined
   const normalized = normalizeReasoning(selected)
   return normalized.level === "auto" ? undefined : (normalized.level ?? normalized.passthrough)
 }
