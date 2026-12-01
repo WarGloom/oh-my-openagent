@@ -116,26 +116,41 @@ test.each(["retry", "terminal"] as const)("compaction %s failures preserve the s
   }
 })
 
+const transportFailure = { type: "provider.transport", kind: "compaction" as const, message: "read ECONNRESET" }
+
 test.each([
   {
     scenario: "the selected model failed and another candidate is eligible",
     available: true,
     auxiliary: false,
     recover: true,
+    error: transportFailure,
   },
   {
     scenario: "the selected model failed and the chain is exhausted",
     available: false,
     auxiliary: false,
     recover: false,
+    error: transportFailure,
   },
-  { scenario: "a dedicated compaction model failed", available: true, auxiliary: true, recover: false },
-])("terminal compaction reset: $scenario", async ({ available, auxiliary, recover }) => {
+  { scenario: "a dedicated compaction model failed", available: true, auxiliary: true, recover: false, error: transportFailure },
+  {
+    scenario: "the selected model stayed rate-limited after the host's same-model retries",
+    available: true,
+    auxiliary: false,
+    recover: true,
+    error: {
+      type: "provider.rate-limit",
+      kind: "compaction" as const,
+      status: 429,
+      message: "All 4 enabled account(s) are rate-limited or quota-exhausted upstream.",
+    },
+  },
+])("terminal compaction reset: $scenario", async ({ available, auxiliary, recover, error }) => {
   // given
   const sessionID = "ses_compaction_reset"
   const model = { providerID: "fixture", id: "broken" }
   const fallback = { providerID: "fixture", id: "healthy" }
-  const error = { type: "provider.transport", kind: "compaction" as const, message: "read ECONNRESET" }
   const fake = createFakePluginContext({
     sessionAgent: "sisyphus",
     sessionInfo: { model },

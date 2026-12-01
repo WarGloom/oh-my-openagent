@@ -198,11 +198,12 @@ export async function installNativeRuntimeFallback(
     },
     apply: (model: V2ModelRef) => Promise<void | "declined" | "duplicate">,
   ): Promise<boolean> => {
-    const compactionTransport =
-      input.attempt === undefined && input.kind === "compaction" && input.error.type === "provider.transport"
+    // A compaction fails terminally only after the host ended its same-model retries.
+    const compactionFailure = input.attempt === undefined && input.kind === "compaction"
+    const compactionTransport = compactionFailure && input.error.type === "provider.transport"
     if (
-      (input.kind !== undefined && input.kind !== "primary" && !compactionTransport) ||
-      (isRateLimit(input.error) && !input.hostExhausted)
+      (input.kind !== undefined && input.kind !== "primary" && !compactionFailure) ||
+      (isRateLimit(input.error) && !input.hostExhausted && !compactionFailure)
     )
       return false
     const classified = classifierError(input.error)
@@ -458,8 +459,8 @@ export async function installNativeRuntimeFallback(
       )
         return false
       const kind = "kind" in error && typeof error.kind === "string" ? error.kind : undefined
-      const compactionTransport = kind === "compaction" && error.type === "provider.transport"
-      if (kind !== undefined && kind !== "primary" && !compactionTransport) return false
+      const compaction = kind === "compaction"
+      if (kind !== undefined && kind !== "primary" && !compaction) return false
       const response = "response" in error ? error.response : undefined
       const failure = {
         type: error.type,
@@ -501,7 +502,7 @@ export async function installNativeRuntimeFallback(
         const currentSession = await context.session.get({ sessionID })
         if (disposed) return false
         // A dedicated compaction model would not change when the selected session model changes.
-        if (compactionTransport) {
+        if (compaction) {
           const served = compactionModels.get(sessionID)
           if (
             !served ||
@@ -513,7 +514,7 @@ export async function installNativeRuntimeFallback(
         const recovered = await recover(
           {
             sessionID,
-            kind: compactionTransport ? "compaction" : undefined,
+            kind: compaction ? "compaction" : undefined,
             agent: currentSession.agent,
             userMessageID: currentHistory.findLast((message) => message.type === "user")?.id,
             model: currentSession.model && `${currentSession.model.providerID}/${currentSession.model.id}`,
