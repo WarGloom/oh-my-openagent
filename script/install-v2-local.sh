@@ -117,6 +117,20 @@ except (OSError, ValueError, KeyError):
 ' "$@" 9>&-
 }
 
+# The service stops only at a safe boundary: it first lets the model steps in flight finish (`service stop --drain`).
+drain_seconds=600
+unprotected=0
+while [[ ${1:-} == --drain-seconds=* || ${1:-} == --unprotected-restart ]]; do
+	case $1 in
+	--drain-seconds=*)
+		drain_seconds=${1#*=}
+		[[ $drain_seconds =~ ^[1-9][0-9]*$ ]] || fail '--drain-seconds= takes a positive number of seconds.' ;;
+	--unprotected-restart) unprotected=1 ;;
+	esac
+	shift
+done
+stop_options=(--drain-seconds="$drain_seconds")
+((unprotected)) && stop_options+=(--unprotected-restart)
 operation=${1:-install}
 profile=port
 case $operation in
@@ -144,7 +158,7 @@ install) [[ $# == 0 ]] || fail 'Default installation takes no arguments.' ;;
 --activate-built-detached) [[ $# == 2 || ( $# == 3 && $3 == dev ) ]] || fail '--activate-built-detached requires a build evidence directory and optional dev profile.' ;;
 --detached-worker) [[ $# == 4 && $4 =~ ^[1-9][0-9]*$ && ${INVOCATION_ID:-} =~ ^[a-f0-9]{32}$ ]] || fail 'Detached worker requires a transient user unit.' ;;
 --activate-built) [[ $# == 2 ]] || fail '--activate-built requires a build evidence directory.' ;;
-*) fail 'Usage: script/install-v2-local.sh [--build-only | --activate-built EVIDENCE | --activate-built-detached EVIDENCE [dev]]' ;;
+*) fail 'Usage: script/install-v2-local.sh [--drain-seconds=N] [--unprotected-restart] [--build-only | --activate-built EVIDENCE | --activate-built-detached EVIDENCE [dev]]' ;;
 esac
 [[ $(realpath -- "$0") == "$repo/script/install-v2-local.sh" ]] || fail 'Use the canonical dev helper.'
 [[ $(g -C "$repo" branch --show-current) == local/v2-stack ]] || fail 'Active branch local/v2-stack required.'
@@ -328,7 +342,7 @@ if [[ $operation == --activate-built-detached ]]; then
 		--property=ExitType=cgroup --property=SuccessExitStatus=1 --expand-environment=no \
 		--property="StandardOutput=append:$log" --property=StandardError=inherit \
 		/usr/bin/bash -c '"$@"; result=$?; printf "Activation exit: %s\n" "$result"; ((result == 0))' bash \
-		"$canonical_repo/script/install-v2-local.sh" --detached-worker "$evidence" "$profile" "$old_pid" 9>&- || fail 'Cannot submit detached activation.'
+		"$canonical_repo/script/install-v2-local.sh" "${stop_options[@]}" --detached-worker "$evidence" "$profile" "$old_pid" 9>&- || fail 'Cannot submit detached activation.'
 	printf 'Unit: %s\nLog: %s\n' "$unit" "$log"
 	exit 0
 fi
@@ -361,6 +375,18 @@ if [[ $operation == --detached-worker ]]; then
 	fi
 fi
 
+# Stops the registered service once its model steps in flight have finished. A dead process streams nothing, and the
+# caller may accept cutting them with --unprotected-restart; otherwise a server that cannot drain keeps running.
+stop_service() {
+	local pid
+	if ((unprotected)) || ! pid=$(registered_pid 2>/dev/null) || ! kill -0 "$pid" 2>/dev/null; then
+		lab service stop
+		return
+	fi
+	lab service stop --drain "$drain_seconds"
+}
+
+# Runs only after stop_service, so it starts a stopped service and has nothing to drain.
 restart_service() {
 	if [[ $operation != --detached-worker ]]; then
 		lab service restart
@@ -403,8 +429,13 @@ rollback() {
 	if ((activation)); then
 		set +e
 		printf 'Restoring previous %s artifacts and service.\n' "$profile"
-		lab service stop >>"$evidence/rollback.log" 2>&1
 		restored=1
+		if ! stop_service >>"$evidence/rollback.log" 2>&1; then
+			restored=0
+			moved=()
+			host_swapped=0
+			printf 'The replacement %s service was not drained, so it keeps running and nothing was restored.\n' "$profile" >>"$evidence/rollback.log"
+		fi
 		for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
 			path=${moved[i]}
 			[[ -d $evidence/previous/$path ]] || continue
@@ -430,9 +461,18 @@ rollback() {
 trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+printf 'Draining and stopping %s service (up to %ss), then installing verified artifacts.\n' "$profile" "$drain_seconds"
+old_pid=$(registered_pid 2>/dev/null) || old_pid=
+if ! stop_service >"$evidence/stop.log" 2>&1; then
+	if [[ -n $old_pid ]] && kill -0 "$old_pid" 2>/dev/null; then
+		fail "$(cat "$evidence/stop.log")
+The $profile service was not stopped and nothing was changed. If it predates drains, rerun with --unprotected-restart to cut its model responses in flight."
+	fi
+	activation=1
+	fail "$(cat "$evidence/stop.log")
+Stopping the $profile service failed after it exited; restarting it."
+fi
 activation=1
-printf 'Stopping %s service and installing verified artifacts.\n' "$profile"
-lab service stop >"$evidence/stop.log" 2>&1
 identity
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
 if [[ $installed_host_hash != "$host_hash" ]]; then

@@ -166,3 +166,46 @@ test("checks only the isolated Dev endpoint and plugin when activating Dev", asy
   expect(result.code).toBe(0)
   expect(result.stdout).toContain("primary agents 4")
 })
+
+const stopService = installer.match(/^stop_service\(\) \{\n[\s\S]*?^\}$/m)?.[0]
+
+async function runStop(options: { readonly unprotected: boolean; readonly alive: boolean }) {
+  if (!stopService) throw new Error("Installer stop_service missing")
+  // A CLI or server that predates drains rejects --drain; any other stop succeeds. Only the function runs.
+  const child = Bun.spawn(
+    [
+      "/bin/bash",
+      "-c",
+      `
+    set -Eeuo pipefail
+    drain_seconds=600
+    unprotected=$1
+    service_pid=$2
+    registered_pid() { printf '%s\\n' "$service_pid"; }
+    lab() {
+      printf 'lab %s\\n' "$*"
+      [[ $* != *--drain* ]] || { printf 'unknown flag --drain\\n' >&2; return 1; }
+    }
+    ${stopService}
+    stop_service
+  `,
+      "stop",
+      options.unprotected ? "1" : "0",
+      // This test process runs and may be signalled; a PID above the kernel maximum never runs.
+      options.alive ? String(process.pid) : "4194305",
+    ],
+    { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "pipe", timeout: 3000 },
+  )
+  const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()])
+  return { code, calls: stdout.trim().split("\n") }
+}
+
+test("refuses to stop a running server that cannot drain unless an unprotected restart is requested", async () => {
+  expect(await runStop({ unprotected: false, alive: true })).toEqual({
+    code: 1,
+    calls: ["lab service stop --drain 600"],
+  })
+  expect(await runStop({ unprotected: true, alive: true })).toEqual({ code: 0, calls: ["lab service stop"] })
+  // A registered process that is gone streams nothing, so it is cleaned up without a drain.
+  expect(await runStop({ unprotected: false, alive: false })).toEqual({ code: 0, calls: ["lab service stop"] })
+})
