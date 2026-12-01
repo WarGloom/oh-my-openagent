@@ -258,6 +258,32 @@ describe("native subagent consumer", () => {
     ).toEqual([])
   })
 
+  it("names the parent as caller only from the foreground wait, for as long as that wait lasts", async () => {
+    // given a running native task whose background observer already waits for it
+    const f = await fixture()
+    const started = f.nextStart()
+    const task = await f.manager.launch(f.launch("foreground"))
+    await started
+    const original = f.domain.wait
+    const named = Promise.withResolvers<void>()
+    spyOn(f.domain, "wait").mockImplementation(async (input, options) => {
+      if (input.caller !== undefined) named.resolve()
+      return original(input, options)
+    })
+    // when the parent's tool call waits for it in the foreground
+    const completed = f.manager.waitForNativeTask(task.id, new AbortController().signal)
+    await named.promise
+    // then only that wait names the parent, so a host drain does not count the parent's tool call as in flight
+    expect(f.waits.map(({ caller }) => caller)).toEqual([undefined, "parent"])
+    const foreground = f.waits[1]
+    expect(foreground?.signal?.aborted).toBe(false)
+    f.finish(task.nativeAdmissionID ?? "")
+    await completed
+    // and the host's record of it ends with the tool call
+    expect(foreground?.signal?.aborted).toBe(true)
+    expect(f.manager.getTask(task.id)?.status).toBe("completed")
+  })
+
   it("keeps permission denial final before a child or queued execution is created", async () => {
     const f = await fixture({ denied: true })
     await expect(f.manager.launch(f.launch("denied"))).rejects.toThrow("permission denied")
@@ -589,7 +615,8 @@ describe("native subagent consumer", () => {
     expect(continued?.nativeAdmissionID).toBe(originalAdmission)
     expect(f.rows.get(continued?.nativeAdmissionID ?? "")?.completion).toBe("parent")
     expect(f.starts).toEqual([task.sessionId])
-    expect(wait).toHaveBeenCalledTimes(1)
+    // One observer wait; the foreground wait that names the parent comes on top.
+    expect(wait.mock.calls.filter(([input]) => input.caller === undefined)).toHaveLength(1)
     expect(f.rows.size).toBe(1)
     expect(steer).toHaveBeenCalledTimes(1)
     expect(steer.mock.calls[0]?.[0]).toMatchObject({

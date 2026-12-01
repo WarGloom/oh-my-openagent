@@ -255,11 +255,17 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
     if (!receipt.revoked) throw new Error("Native provisioning anchor was not revoked")
   }
 
-  async wait(task: BackgroundTask): Promise<NativeSubagentReceipt> {
+  async wait(
+    task: BackgroundTask,
+    options?: { readonly caller?: string; readonly signal?: AbortSignal },
+  ): Promise<NativeSubagentReceipt> {
     const failed = task.nativeAdmissionID && this.recoveryFailures.get(task.nativeAdmissionID)
     if (failed) return failed
     if (!task.nativeRun) throw new Error("Native task has no execution generation")
-    const result = await this.domain.wait({ run: task.nativeRun })
+    const result = await this.domain.wait(
+      { run: task.nativeRun, ...(options?.caller === undefined ? {} : { caller: options.caller }) },
+      options?.signal === undefined ? undefined : { signal: options.signal },
+    )
     if (result.timedOut) throw new Error("Native wait ended without a terminal receipt")
     return result.receipt
   }

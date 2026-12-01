@@ -16,7 +16,11 @@ export interface NativeBackgroundJobs {
   /** Tells the parent which child session an interrupted foreground wait left behind. Never resumes the parent. */
   readonly noteForegroundInterrupted?: (task: BackgroundTask) => Promise<void>
   readonly revokeProvisioning: (task: BackgroundTask) => Promise<void>
-  readonly wait: (task: BackgroundTask) => Promise<NativeSubagentReceipt>
+  /** Pass `caller` only from a tool call that waits for the task, never from a background observer. */
+  readonly wait: (
+    task: BackgroundTask,
+    options?: { readonly caller?: string; readonly signal?: AbortSignal },
+  ) => Promise<NativeSubagentReceipt>
   readonly restore: (
     tasks: readonly BackgroundTask[],
     reconciled: (states: readonly NativeRestoredTask[]) => Promise<void>,

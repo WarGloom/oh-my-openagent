@@ -55,6 +55,7 @@ export async function fixture(
   const notices: string[] = []
   const ready: string[] = []
   const startListeners: Array<() => void> = []
+  const waits: Array<{ readonly generation: string; readonly caller?: string; readonly signal?: AbortSignal }> = []
   let generation = 0
   const anchors = new Set<string>()
   const revoked = new Set<string>()
@@ -124,7 +125,8 @@ export async function fixture(
       return receipt
     },
     get: async (target) => current(target),
-    wait: async ({ run }) => {
+    wait: async ({ run, caller }, options) => {
+      waits.push({ generation: run.generation, caller, signal: options?.signal })
       const completion = completions.get(run.generation)
       if (!completion) throw new Error("unknown generation")
       return { receipt: await completion.promise, timedOut: false }
@@ -226,6 +228,7 @@ export async function fixture(
     completions.get(receipt.run.generation)?.resolve(terminal)
   }
   return {
+    waits,
     manager,
     createJobs,
     domain,

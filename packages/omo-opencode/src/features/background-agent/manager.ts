@@ -2087,12 +2087,17 @@ export class BackgroundManager {
       )
     }
     signal.addEventListener("abort", abort, { once: true })
+    // The settlement comes from the background observer; this wait only tells the host that the parent's tool call
+    // waits for the child, so a drain before a server restart does not hold every session on this call.
+    const caller = new AbortController()
+    void this.nativeJobs?.wait(task, { caller: task.parentSessionId, signal: caller.signal }).catch(() => undefined)
     try {
       signal.throwIfAborted()
       await Promise.race([this.nativeSettlements.get(taskID), interrupted.promise])
       signal.throwIfAborted()
       return task
     } finally {
+      caller.abort()
       signal.removeEventListener("abort", abort)
     }
   }

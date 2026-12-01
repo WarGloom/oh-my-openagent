@@ -100,10 +100,15 @@ export type NativeSubagentDomain = {
     options?: { readonly signal?: AbortSignal },
   ) => Promise<NativeSubagentReceipt>
   readonly get: (input: NativeSubagentTarget) => Promise<NativeSubagentReceipt | undefined>
-  readonly wait: (input: {
-    readonly run: NativeSubagentRun
-    readonly timeout?: number
-  }) => Promise<{ readonly receipt: NativeSubagentReceipt; readonly timedOut: boolean }>
+  readonly wait: (
+    input: {
+      readonly run: NativeSubagentRun
+      readonly timeout?: number
+      /** The Session whose tool call waits; lets a host drain before a restart stop counting that call as in flight. */
+      readonly caller?: string
+    },
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<{ readonly receipt: NativeSubagentReceipt; readonly timedOut: boolean }>
   readonly cancel: (input: NativeSubagentTarget) => Promise<NativeSubagentReceipt>
   readonly reconcile: (input?: { readonly parentSessionID?: string }) => Promise<readonly NativeSubagentReceipt[]>
   readonly ready: (input: { readonly run: NativeSubagentRun }) => Promise<NativeSubagentReceipt>
