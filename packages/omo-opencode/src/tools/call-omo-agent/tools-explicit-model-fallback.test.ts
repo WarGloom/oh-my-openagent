@@ -9,7 +9,7 @@ import { clearCallableAgentsCache } from "./agent-resolver"
 import { createCallOmoAgent } from "./tools"
 
 type LaunchInput = {
-  model?: { providerID: string; modelID: string; variant?: string }
+  model?: { providerID: string; modelID: string; variant?: string; reasoning?: string }
   fallbackChain?: Array<{ providers: string[]; model: string; variant?: string }>
 }
 
@@ -24,7 +24,11 @@ function createCtx(): PluginInput {
   } as unknown as PluginInput
 }
 
-async function launchExplore(agentOverrides?: AgentOverrides, userCategories?: CategoriesConfig): Promise<LaunchInput> {
+async function launchExplore(
+  agentOverrides?: AgentOverrides,
+  userCategories?: CategoriesConfig,
+  native = false,
+): Promise<LaunchInput> {
   const launch = mock((_input: LaunchInput) =>
     Promise.resolve({
       id: "task-explicit-model",
@@ -34,7 +38,11 @@ async function launchExplore(agentOverrides?: AgentOverrides, userCategories?: C
       status: "pending",
     }),
   )
-  const manager = { launch, getTask: mock(() => undefined) } as unknown as BackgroundManager
+  const manager = {
+    launch,
+    getTask: mock(() => undefined),
+    ...(native ? { nativeJobs: {} } : {}),
+  } as unknown as BackgroundManager
   const toolDef = createCallOmoAgent(createCtx(), manager, [], agentOverrides, userCategories)
 
   await toolDef.execute(
@@ -44,7 +52,7 @@ async function launchExplore(agentOverrides?: AgentOverrides, userCategories?: C
       subagent_type: "explore",
       run_in_background: true,
     },
-    { sessionID: "test", messageID: "msg", agent: "test", abort: new AbortController().signal } as never,
+    { sessionID: "test", messageID: "msg", callID: "call", agent: "test", abort: new AbortController().signal } as never,
   )
 
   const firstCall = launch.mock.calls[0]
@@ -57,6 +65,19 @@ async function launchExplore(agentOverrides?: AgentOverrides, userCategories?: C
 describe("call_omo_agent fallback chain for explicit user models (#8536)", () => {
   beforeEach(() => {
     clearCallableAgentsCache()
+  })
+
+  test("#given configured agent reasoning without a variant #when natively delegated #then launch receives the reasoning", async () => {
+    // given
+    const agentOverrides: AgentOverrides = {
+      explore: { model: "anthropic/claude-haiku-5-5", reasoning: "high" },
+    }
+
+    // when
+    const launchInput = await launchExplore(agentOverrides, undefined, true)
+
+    // then
+    expect(launchInput.model?.reasoning).toBe("high")
   })
 
   test("#given an explicit agent model without fallback_models #when launched #then no built-in fallback chain is attached", async () => {

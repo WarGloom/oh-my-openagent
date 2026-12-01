@@ -58,7 +58,11 @@ function resolveModelAndFallbackChain(args: {
   if (agentOverride?.model) {
     const normalized = parseModelString(agentOverride.model)
     if (normalized) {
-      model = agentOverride.variant ? { ...normalized, variant: agentOverride.variant } : normalized
+      model = {
+        ...normalized,
+        ...(agentOverride.variant ? { variant: agentOverride.variant } : {}),
+        ...(agentOverride.reasoning !== undefined ? { reasoning: agentOverride.reasoning } : {}),
+      }
       log("[call_omo_agent] Resolved model override from agent config", {
         agent: subagentType,
         model: agentOverride.model,
