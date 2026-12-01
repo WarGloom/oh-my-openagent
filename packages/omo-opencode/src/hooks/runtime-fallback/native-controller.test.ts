@@ -175,4 +175,34 @@ describe("native controller configured primary recovery", () => {
       f.controller.forget("ses_child")
     }
   })
+
+  test("continues after the failing model when another path moved the session back to an earlier chain entry", async () => {
+    // given
+    using clock = spyOn(Date, "now").mockReturnValue(1_000)
+    const terra = "openai/gpt-6.1-terra"
+    const neon = "meridian-agy/gemini-4-neon-medium"
+    const sonnet = "anthropic/claude-sonnet-5-5"
+    const f = fixture({ agents: { [agent]: { model: terra, fallback_models: [neon, sonnet] } } }, { max_fallback_attempts: 5 })
+    const neonQuota = {
+      name: "provider.rate-limit",
+      data: {
+        message: "rate_limit_error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h36m50s.",
+        statusCode: 200,
+        responseBody: JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Individual quota reached.", retry_after: 60 } }),
+      },
+    }
+    try {
+      await f.recover(terra, { name: "provider.quota", data: { message: "Quota exhausted", statusCode: 429 } }, { userMessageID: "first" })
+      await f.recover(neon, neonQuota, { userMessageID: "first" })
+
+      // when
+      const recovered = await f.recover(neon, neonQuota, { userMessageID: "first" })
+
+      // then
+      expect(recovered).toBe(true)
+      expect(f.selected).toEqual([neon, sonnet, sonnet])
+    } finally {
+      f.controller.forget("ses_child")
+    }
+  })
 })

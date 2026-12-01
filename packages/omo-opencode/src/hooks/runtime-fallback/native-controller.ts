@@ -329,7 +329,11 @@ export function createNativeFallbackController(deps: HookDeps) {
       const chain = allEntries.map((entry, index) => ({ entry, model: chainModels[index] }))
       const start = chain.findIndex(({ model }) => areRuntimeModelsEquivalent(model, pass.attempted[0]))
       const ordered = [...chain.slice(start + 1), ...chain.slice(0, Math.max(0, start))]
-      const cursor = ordered.findIndex(({ model }) => model === pass.lastSelected)
+      // Another path, such as a queued compaction recovery, can move the session back to an earlier chain entry.
+      const moved = pass.lastSelected !== undefined && !areRuntimeModelsEquivalent(state.currentModel, pass.lastSelected)
+      const cursor = moved
+        ? ordered.findIndex(({ model }) => areRuntimeModelsEquivalent(model, state.currentModel))
+        : ordered.findIndex(({ model }) => model === pass.lastSelected)
       const { attempted } = pass
       const entries = ordered.filter(
         ({ entry, model }, index) =>
