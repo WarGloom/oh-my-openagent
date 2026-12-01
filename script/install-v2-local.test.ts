@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 
 const installer = readFileSync(new URL("./install-v2-local.sh", import.meta.url), "utf8")
 const activation = installer.match(/^printf '%s' "\$password" \|[^\n]*\n[\s\S]*?^' [^\n]*\|\| fail [^\n]+/m)?.[0]
@@ -208,4 +210,58 @@ test("refuses to stop a running server that cannot drain unless an unprotected r
   expect(await runStop({ unprotected: true, alive: true })).toEqual({ code: 0, calls: ["lab service stop"] })
   // A registered process that is gone streams nothing, so it is cleaned up without a drain.
   expect(await runStop({ unprotected: false, alive: false })).toEqual({ code: 0, calls: ["lab service stop"] })
+})
+
+const rollback = installer.match(/^rollback\(\) \{\n[\s\S]*?^\}$/m)?.[0]
+
+test("rollback stops a replacement that cannot drain without a drain and restores the old build", async () => {
+  if (!stopService || !rollback) throw new Error("Installer stop_service or rollback missing")
+  const root = await mkdtemp(join(tmpdir(), "install-v2-rollback-"))
+  try {
+    await mkdir(join(root, "repo/dist"), { recursive: true })
+    await mkdir(join(root, "evidence/previous/dist"), { recursive: true })
+    await mkdir(join(root, "evidence/failed"), { recursive: true })
+    await writeFile(join(root, "repo/dist/index.js"), "replacement")
+    await writeFile(join(root, "evidence/previous/dist/index.js"), "previous")
+    // Only the rollback runs: the replacement's drain fails, as when its HTTP hangs or resumed sessions stay busy.
+    const child = Bun.spawn(
+      [
+        "/bin/bash",
+        "-c",
+        `
+      root=$1
+      service_pid=$2
+      activation=1 profile=port operation=install drain_seconds=600 unprotected=0 host_swapped=0 stamp=test
+      repo=$root/repo evidence=$root/evidence moved=(dist)
+      registered_pid() { printf '%s\\n' "$service_pid"; }
+      lab() {
+        printf 'lab %s\\n' "$*" >>"$root/calls"
+        [[ $* != *--drain* ]]
+      }
+      restart_service() { printf 'restart\\n' >>"$root/calls"; }
+      ${stopService}
+      ${rollback}
+      (exit 7)
+      rollback
+    `,
+        "rollback",
+        root,
+        String(process.pid),
+      ],
+      { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "pipe", timeout: 3000 },
+    )
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+    expect(code).toBe(7)
+    expect((await readFile(join(root, "calls"), "utf8")).trim().split("\n")).toEqual([
+      "lab service stop --drain 600",
+      "lab service stop",
+      "restart",
+    ])
+    expect(await readFile(join(root, "repo/dist/index.js"), "utf8")).toBe("previous")
+    expect(await readFile(join(root, "evidence/failed/dist/index.js"), "utf8")).toBe("replacement")
+    expect(await readFile(join(root, "evidence/rollback.log"), "utf8")).toContain("stopping it without a drain")
+    expect(stderr).toContain("restored=1")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

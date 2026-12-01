@@ -429,13 +429,12 @@ rollback() {
 	if ((activation)); then
 		set +e
 		printf 'Restoring previous %s artifacts and service.\n' "$profile"
-		restored=1
+		# The replacement failed verification, so the old build comes back even when its steps cannot finish in time.
 		if ! stop_service >>"$evidence/rollback.log" 2>&1; then
-			restored=0
-			moved=()
-			host_swapped=0
-			printf 'The replacement %s service was not drained, so it keeps running and nothing was restored.\n' "$profile" >>"$evidence/rollback.log"
+			printf 'The replacement %s service was not drained; stopping it without a drain.\n' "$profile" >>"$evidence/rollback.log"
+			lab service stop >>"$evidence/rollback.log" 2>&1
 		fi
+		restored=1
 		for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
 			path=${moved[i]}
 			[[ -d $evidence/previous/$path ]] || continue
