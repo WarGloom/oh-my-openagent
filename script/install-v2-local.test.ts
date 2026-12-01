@@ -265,3 +265,102 @@ test("rollback stops a replacement that cannot drain without a drain and restore
     await rm(root, { recursive: true, force: true })
   }
 })
+
+const underService = installer.match(/^runs_under_service\(\) \{\n[\s\S]*?^\}$/m)?.[0]
+const submit = installer.match(/^if \[\[ \$operation == --activate-built-detached \]\]; then\n[\s\S]*?^\texit 0\nfi$/m)?.[0]
+const mainStop = installer.match(/^old_pid=\$\(registered_pid 2>\/dev\/null\) \|\| old_pid=\n[\s\S]*?^fi$/m)?.[0]
+
+async function runShell(script: string, ...args: string[]) {
+  const child = Bun.spawn(["/bin/bash", "-c", script, "installer", ...args], {
+    env: { PATH: "/usr/bin:/bin" },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 3000,
+  })
+  const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()])
+  return { code, stdout }
+}
+
+test("recognizes a shell that runs inside the registered service", async () => {
+  if (!underService) throw new Error("Installer runs_under_service missing")
+  const check = (pid: string) =>
+    runShell(`service_pid=$1; registered_pid() { [[ -n $service_pid ]] && printf '%s\\n' "$service_pid"; }; ${underService}; runs_under_service`, pid)
+  // This test process is an ancestor of the shell, as the service is of a command an OpenCode session runs.
+  expect((await check(String(process.pid))).code).toBe(0)
+  const unrelated = Bun.spawn(["sleep", "5"])
+  try {
+    expect((await check(String(unrelated.pid))).code).toBe(1)
+  } finally {
+    unrelated.kill()
+  }
+  expect((await check("")).code).toBe(1)
+})
+
+test("the detached submission returns before anything drains or stops the service", async () => {
+  if (!submit) throw new Error("Installer detached submission missing")
+  const root = await mkdtemp(join(tmpdir(), "install-v2-submit-"))
+  try {
+    const result = await runShell(
+      `
+      root=$1
+      service_pid=$2
+      operation=--activate-built-detached profile=port evidence=$root canonical_repo=/fixture/omo
+      stop_options=(--drain-seconds=600)
+      fail() { printf 'FAIL %s\\n' "$*"; exit 1; }
+      registered_pid() { printf '%s\\n' "$service_pid"; }
+      lab() { printf 'lab %s\\n' "$*" >>"$root/calls"; }
+      systemd-run() { printf '%s\\n' "$@" >"$root/submitted"; }
+      ${submit}
+    `,
+      root,
+      String(process.pid),
+    )
+    expect(result.code).toBe(0)
+    // The launching tool call ends here; the drain and stop run later in the worker, outside its step.
+    expect(await Bun.file(join(root, "calls")).exists()).toBe(false)
+    const submitted = (await readFile(join(root, "submitted"), "utf8")).split("\n")
+    expect(submitted).toContain("--drain-seconds=600")
+    expect(submitted.slice(submitted.indexOf("--detached-worker"))).toEqual([
+      "--detached-worker",
+      root,
+      "port",
+      String(process.pid),
+      "",
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("the main stop changes nothing when a running service cannot drain", async () => {
+  if (!stopService || !mainStop) throw new Error("Installer main stop missing")
+  const root = await mkdtemp(join(tmpdir(), "install-v2-stop-"))
+  try {
+    const result = await runShell(
+      `
+      root=$1
+      service_pid=$2
+      activation=0 profile=port drain_seconds=600 unprotected=0 evidence=$root
+      fail() { printf '%s\\nactivation=%s\\n' "$*" "$activation"; exit 1; }
+      registered_pid() { printf '%s\\n' "$service_pid"; }
+      lab() {
+        printf 'lab %s\\n' "$*" >>"$root/calls"
+        [[ $* != *--drain* ]] || { printf 'Model steps were still in flight\\n'; return 1; }
+      }
+      ${stopService}
+      ${mainStop}
+      printf 'continued\\n'
+    `,
+      root,
+      String(process.pid),
+    )
+    expect(result.code).toBe(1)
+    expect(result.stdout).toContain("Model steps were still in flight")
+    expect(result.stdout).toContain("was not stopped and nothing was changed")
+    expect(result.stdout).toContain("activation=0")
+    expect(result.stdout).not.toContain("continued")
+    expect((await readFile(join(root, "calls"), "utf8")).trim().split("\n")).toEqual(["lab service stop --drain 600"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -151,6 +151,19 @@ registered_pid() {
 	jq -er --arg url "$activation_url" 'select(.url == $url) | .pid | select(type == "number" and . > 0 and floor == .)' "$registration"
 }
 with_snapshot() { printf '%s\0' "${service_env[@]}" | snapshot_tool "$@"; }
+# Whether this shell descends from the registered service, as a command an OpenCode session runs does.
+runs_under_service() {
+	local pid=$$ service stat
+	service=$(registered_pid 2>/dev/null) || return 1
+	while ((pid > 1)); do
+		((pid == service)) && return 0
+		stat=$(<"/proc/$pid/stat") || return 1
+		stat=${stat##*) }
+		stat=${stat#* }
+		pid=${stat%% *}
+	done
+	return 1
+}
 
 case $operation in
 install) [[ $# == 0 ]] || fail 'Default installation takes no arguments.' ;;
@@ -160,6 +173,11 @@ install) [[ $# == 0 ]] || fail 'Default installation takes no arguments.' ;;
 --activate-built) [[ $# == 2 ]] || fail '--activate-built requires a build evidence directory.' ;;
 *) fail 'Usage: script/install-v2-local.sh [--drain-seconds=N] [--unprotected-restart] [--build-only | --activate-built EVIDENCE | --activate-built-detached EVIDENCE [dev]]' ;;
 esac
+# Stopping the service from inside it would hold every session on this caller's own tool call until the limit, and an
+# unprotected stop would end this installer with the service. Only the detached worker stops it from outside.
+if [[ $operation == install || $operation == --activate-built ]] && runs_under_service; then
+	fail "This shell runs inside the $profile service, which this mode stops. From an OpenCode session run script/install-v2-local.sh --build-only, then script/install-v2-local.sh --activate-built-detached EVIDENCE."
+fi
 [[ $(realpath -- "$0") == "$repo/script/install-v2-local.sh" ]] || fail 'Use the canonical dev helper.'
 [[ $(g -C "$repo" branch --show-current) == local/v2-stack ]] || fail 'Active branch local/v2-stack required.'
 omo_oid=$(g -C "$repo" rev-parse HEAD)
