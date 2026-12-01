@@ -661,6 +661,20 @@ export type V2SessionDomain = {
   }
 }
 
+/** Mirrors `context.message`: the whole stored history, which `session.context` cuts at the last completed compaction. */
+export type V2MessageDomain = {
+  readonly list: (input: {
+    readonly sessionID: string
+    readonly type?: V2SessionMessage["type"]
+    readonly order?: "asc" | "desc"
+    readonly limit?: number
+    readonly cursor?: string
+  }) => Promise<{
+    readonly data: ReadonlyArray<V2SessionMessage>
+    readonly cursor: { readonly previous?: string | null; readonly next?: string | null }
+  }>
+}
+
 export type V2CommandInvocation = {
   readonly invocationID: string
   readonly agent: string
@@ -771,6 +785,8 @@ export type V2PluginContext = {
   readonly mcp: V2McpDomain
   readonly command: V2CommandDomain
   readonly session: V2SessionDomain
+  /** Absent on hosts that predate it. */
+  readonly message?: V2MessageDomain
   readonly event: V2EventDomain
   readonly permission: V2PermissionDomain
   readonly storage?: V2StorageDomain

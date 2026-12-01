@@ -605,7 +605,12 @@ export function createFakePluginContext(options: FakeContextOptions = {}): FakeP
         )
       },
       remove: async ({ sessionID }) => void sessionCalls.push({ kind: "remove", sessionID }),
-      context: async ({ sessionID }) => history(sessionID),
+      // Like the host, the context starts at the last completed compaction.
+      context: async ({ sessionID }) => {
+        const messages = history(sessionID)
+        const start = messages.findLastIndex((entry) => entry.type === "compaction" && entry.status === "completed")
+        return start < 0 ? messages : messages.slice(start)
+      },
       wait: async ({ sessionID }) => void sessionCalls.push({ kind: "wait", sessionID }),
       interrupt: async ({ sessionID }) => {
         revisions.set(sessionID, (revisions.get(sessionID) ?? 0) + 1)
@@ -698,6 +703,20 @@ export function createFakePluginContext(options: FakeContextOptions = {}): FakeP
           },
         })
       }) as V2PluginContext["session"]["hook"],
+    },
+    // Pages the whole history like the host; it issues only `cursor.next`.
+    message: {
+      list: async ({ sessionID, type, order, limit = 50, cursor }) => {
+        const after = cursor === undefined ? undefined : (JSON.parse(cursor) as { id: string; order: "asc" | "desc" })
+        const direction = after?.order ?? order ?? "desc"
+        const matching = history(sessionID).filter((entry) => type === undefined || entry.type === type)
+        const ordered = direction === "asc" ? matching : matching.toReversed()
+        const index = after === undefined ? -1 : ordered.findIndex((entry) => entry.id === after.id)
+        if (after && index < 0) return { data: [], cursor: {} }
+        const data = ordered.slice(index + 1, index + 1 + limit)
+        const last = data.at(-1)
+        return { data, cursor: last ? { next: JSON.stringify({ id: last.id, order: direction }) } : {} }
+      },
     },
     event: { subscribe },
     permission,

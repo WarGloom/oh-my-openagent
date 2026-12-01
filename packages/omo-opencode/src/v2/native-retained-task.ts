@@ -1,5 +1,5 @@
 import type { BackgroundTask } from "../features/background-agent/types"
-import type { V2ModelRef, V2PluginContext } from "./context-types"
+import type { V2ModelRef, V2PluginContext, V2SessionMessage } from "./context-types"
 import type { NativeSubagentDomain } from "./native-subagent-types"
 import { normalizeReasoning } from "@oh-my-opencode/model-core"
 import { requiredModelFromMetadata } from "../shared/delegated-executor-requirement"
@@ -29,6 +29,20 @@ export class NativeContinuationRecoveryError extends Error {
     super(`Retained-session recovery denied: ${reason}`)
     this.name = "NativeContinuationRecoveryError"
   }
+}
+
+/** Every recorded model switch of the session; `session.context` drops those before its last compaction. */
+async function modelSwitchHistory(context: V2PluginContext, sessionID: string): Promise<V2SessionMessage[]> {
+  if (!context.message) throw new NativeContinuationRecoveryError("host does not expose the session message history")
+  const query = { sessionID, type: "model-switched" as const, limit: 200 }
+  const switches: V2SessionMessage[] = []
+  let page = await context.message.list({ ...query, order: "asc" })
+  while (page.data.length) {
+    switches.push(...page.data)
+    if (!page.cursor.next) break
+    page = await context.message.list({ ...query, cursor: page.cursor.next })
+  }
+  return switches
 }
 
 export async function recoverNativeTask(
@@ -121,7 +135,7 @@ export async function recoverNativeTask(
     if (!task.startedAt)
       throw new NativeContinuationRecoveryError("model transition has no retained execution boundary")
     const startedAt = task.startedAt.getTime()
-    const switches = (await owner.context.session.context({ sessionID: request.sessionID }))
+    const switches = (await modelSwitchHistory(owner.context, request.sessionID))
       .filter((entry) => entry.type === "model-switched")
       .filter((entry) => entry.time.created >= startedAt)
     let selected: V2ModelRef = model

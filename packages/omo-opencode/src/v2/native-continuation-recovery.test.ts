@@ -18,6 +18,7 @@ describe("native task entrypoint retained continuation", () => {
     "reload-variant",
     "reload-default-switch",
     "reload-chain",
+    "reload-compacted",
     "error-durable",
     "error-restart",
     "error-chain",
@@ -45,17 +46,23 @@ describe("native task entrypoint retained continuation", () => {
       source === "reload-variant" ||
       source === "reload-default-switch" ||
       source === "reload-chain" ||
+      source === "reload-compacted" ||
       source === "error-chain"
     ) {
       const storage = f.context.storage
       const get = f.session.getMockImplementation()
       if (!storage || !get) throw new Error("native fixture missing")
       await manager.shutdown()
-      const model =
-        source === "reload-variant"
+      // The refused session: one fallback switch after the task started, then a completed auto compaction.
+      const compacted = source === "reload-compacted"
+      const model = compacted
+        ? { providerID: "meridian-agy", id: "gemini-4-neon-medium", variant: "high" }
+        : source === "reload-variant"
           ? { providerID: "test", id: "model", variant: "max" }
           : { providerID: "switched", id: "model2", variant: source === "reload-default-switch" ? undefined : "high" }
-      const previous = { providerID: "test", id: "model", variant: source === "reload-default-switch" ? "default" : "max" }
+      const previous = compacted
+        ? { providerID: "openai", id: "gpt-6.2-sol", variant: "medium" }
+        : { providerID: "test", id: "model", variant: source === "reload-default-switch" ? "default" : "max" }
       const intermediate = { providerID: "test", id: "intermediate", variant: "medium" }
       const created = f.retained.startedAt?.getTime() ?? 0
       if (source === "reload-chain" || source === "error-chain")
@@ -70,6 +77,15 @@ describe("native task entrypoint retained continuation", () => {
           model,
           time: { created: created + 1 },
         })
+      if (compacted)
+        f.fake.sessionHistory(f.sessionID).push({
+          id: "msg_compaction",
+          type: "compaction",
+          status: "completed",
+          reason: "auto",
+          summary: "summary",
+          time: { created: created + 2 },
+        })
       f.session.mockImplementation(async (input) => {
         const child = await get(input)
         return { ...child, ...(input.sessionID === f.sessionID ? { model } : {}) }
@@ -78,7 +94,12 @@ describe("native task entrypoint retained continuation", () => {
         `background-task/${encodeURIComponent(f.context.location.directory)}/${f.task.id}`,
         encodeBackgroundTask({
           ...f.retained,
-          model: source === "reload-default-switch" ? f.retained.model : { providerID: "test", modelID: "model", reasoning: "max" },
+          model:
+            source === "reload-default-switch"
+              ? f.retained.model
+              : compacted
+                ? { providerID: "openai", modelID: "gpt-6.2-sol", reasoning: "medium" }
+                : { providerID: "test", modelID: "model", reasoning: "max" },
         }),
       )
       const lifecycle = new V2BackgroundLifecycle(f.context, storage)
@@ -101,7 +122,7 @@ describe("native task entrypoint retained continuation", () => {
       lifecycle.connect(reloaded)
       await reloaded.restoreNativeJobs()
       await removed.promise
-      if (source === "error-chain") clearBackgroundTaskRegistryForTesting()
+      if (source === "error-chain" || compacted) clearBackgroundTaskRegistryForTesting()
     }
     // when the real task tool continues that retained session
     const started = f.nextStart()
@@ -117,7 +138,9 @@ describe("native task entrypoint retained continuation", () => {
       model:
         source === "reload-default-switch" ? { providerID: "switched", modelID: "model2", variant: undefined } : source === "reload-chain" || source === "error-chain"
           ? { providerID: "switched", modelID: "model2", variant: "high" }
-          : f.retained.model,
+          : source === "reload-compacted"
+            ? { providerID: "meridian-agy", modelID: "gemini-4-neon-medium", variant: "high" }
+            : f.retained.model,
       decisionId: f.retained.decisionId,
       category: "retained",
       skills: ["skill"],
