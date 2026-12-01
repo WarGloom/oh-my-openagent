@@ -36,8 +36,9 @@ export interface InstaboxOptions {
 
 const root = "/data/pm"
 const node24 = "/data/tools/node24"
-// The box image ships bun in /usr/local/bin, which the omo runtime wrapper probes by path, so its "bun absent" tests
-// could never pass there. GitHub's runner keeps bun in ~/.bun/bin; the box keeps it in its own tools directory too.
+// A box image may ship bun in /usr/local/bin, which the omo runtime wrapper probes by path, so its "bun absent" tests
+// could never pass there; it is moved out. An image with bun only in the box user's ~/.bun/bin gets a copy instead.
+// GitHub's runner keeps bun in ~/.bun/bin; the box keeps it in its own tools directory too.
 const bunDir = "/data/tools/bun"
 const shaPattern = /^[0-9a-f]{40}$/
 
@@ -57,7 +58,8 @@ if [ ! -x ${node24}/bin/node ]; then
 fi
 mkdir -p ${bunDir}
 for tool in bun bunx; do
-  if [ -e /usr/local/bin/$tool ] || [ -L /usr/local/bin/$tool ]; then sudo -n mv /usr/local/bin/$tool ${bunDir}/$tool; fi
+  if [ -e /usr/local/bin/$tool ] || [ -L /usr/local/bin/$tool ]; then sudo -n mv /usr/local/bin/$tool ${bunDir}/$tool
+  elif [ ! -x ${bunDir}/$tool ] && src="$(command -v $tool)"; then cp -L "$src" ${bunDir}/$tool; fi
 done
 ${bunDir}/bun --version >/dev/null && [ ! -e /usr/local/bin/bun ]`
 
@@ -66,8 +68,10 @@ const startScript = (
   key: string,
 ) => `set -e; umask 022; sha=${target.sha}; wt=${root}/w/$sha; out=${root}/out/${key}
 cd /data/w/repo
-git worktree list --porcelain | awk '/^worktree \\${root}\\/w\\//{print $2}' | xargs -r -n1 git worktree remove --force
-git worktree prune; rm -rf ${root}/w/* ${root}/out/* /data/tmp/pm.*
+git worktree list --porcelain | sed -n 's#^worktree \\(${root}/w/.*\\)$#\\1#p' | xargs -r -n1 git worktree remove --force
+# A part whose run was lost leaves its worktree registered; the prune after the delete unregisters it, so the same
+# head can be checked out again here.
+rm -rf ${root}/w/* ${root}/out/* /data/tmp/pm.*; git worktree prune
 git cat-file -e $sha^{commit} 2>/dev/null || git fetch -q origin $sha
 # The snapshot's origin/dev is as old as the snapshot; guards that diff against merge-base HEAD origin/dev need it current.
 git fetch -q origin +refs/heads/dev:refs/remotes/origin/dev
@@ -107,7 +111,8 @@ export function parseSteps(steps: string): {
 const errorKind = (error: unknown): unknown =>
   typeof error === "object" && error !== null && "kind" in error ? error.kind : undefined
 const isSuspended = (error: unknown): boolean => errorKind(error) === "wrong_state"
-// A box that stays unreachable this long has lost its run: it is deleted so the part runs again on a fresh one.
+// A box that stays unreachable this long has lost its run; the part is queued again. The box is kept: the next claim
+// resumes it, because creating a box spends the account's daily start quota and resuming one does not.
 const unreachableLostMs = 10 * 60_000
 
 export function createInstaboxBoxes(options: InstaboxOptions) {
@@ -191,7 +196,6 @@ export function createInstaboxBoxes(options: InstaboxOptions) {
         if (options.now() - since < unreachableLostMs) throw error
         unreachableSince.delete(name)
         claims.delete(name)
-        await (await options.ub.boxes.get(name)).delete()
         return { kind: "lost" }
       }
     },

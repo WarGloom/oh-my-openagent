@@ -81,21 +81,23 @@ describe("OpenCode team-registry loader", () => {
     // then
     expect(loadTeamSpecMock).toHaveBeenCalledWith("alpha-team", config, "/project", {
       callerTeamLead: {
+        agentTypeId: "test-agent",
         displayName: "test-agent",
-        isEligibleForTeamLead: false,
+        isEligibleForTeamLead: true,
       },
+      defaultCategoryName: undefined,
       allowUnknownSubagentTypes: true,
     })
   })
 
-  test("team_create rejects an explicit leadSessionId whose fetched session directory differs from the invocation directory", async () => {
+  test("team_create cannot select a cross-directory lead from the removed leadSessionId argument", async () => {
     // given: the tool context runs in /project, but the explicit leadSessionId's session lives in a different directory,
     // so the project-agent registry validation (keyed on the invocation directory) would validate against the wrong project
     const sessionGet = mock(async () => ({ data: { directory: "/some/other/project" } }))
     const clientWithCrossDirSession = {
       ...mockClient,
-      session: { get: sessionGet },
-    } as typeof mockClient
+      session: { ...mockClient.session, get: sessionGet },
+    } satisfies typeof mockClient
     const loadProjectAgentSpec = mock(async () => ({
       ...createSpec(),
       members: [
@@ -117,15 +119,16 @@ describe("OpenCode team-registry loader", () => {
     })
 
     // when: the caller supplies an explicit cross-directory leadSessionId (context directory is /project)
-    const result = tool.execute(
+    await tool.execute(
       { teamName: "alpha-team", leadSessionId: "cross-dir-session" },
       createToolContext("caller-session"),
     )
 
-    // then: the mismatch must be rejected before any team creation
-    await expect(result).rejects.toThrow("directory")
-    expect(sessionGet).toHaveBeenCalledTimes(1)
-    expect(createTeamRunMock).not.toHaveBeenCalled()
+    // then: the named spec and team run stay bound to the invocation project and caller
+    expect(sessionGet).not.toHaveBeenCalled()
+    expect(loadProjectAgentSpec.mock.calls).toHaveLength(1)
+    expect(loadProjectAgentSpec).toHaveBeenCalledWith("alpha-team", config, "/project", expect.any(Object))
+    expect(createTeamRunMock.mock.calls.map(([, sessionId]) => sessionId)).toEqual(["caller-session"])
   })
 
   test("team_list explicitly defers declared project-agent validation to runtime", async () => {

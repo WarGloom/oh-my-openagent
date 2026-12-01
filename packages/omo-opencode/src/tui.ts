@@ -26,7 +26,10 @@ type DualTuiPluginModule = TuiPluginModule & { readonly setup: V2TuiSetup }
 
 type SolidRuntime<Node> = {
   readonly createElement: (tag: string) => Node
-  readonly insert: (parent: Node, child: Node | string | (() => Node)) => unknown
+  readonly insert: (
+    parent: Node,
+    child: Node | string | readonly Node[] | (() => Node | string | readonly Node[]),
+  ) => unknown
   readonly setProp: (node: Node, name: string, value: unknown) => unknown
 }
 
@@ -57,19 +60,10 @@ export function registerSidebarContentSlot<Node>({
   requestRender()
 }
 
-function materialize<Node>(nodes: readonly ViewNode[], solid: SolidRuntime<Node>): Node {
-  const root = solid.createElement("box")
-  solid.setProp(root, "flexDirection", "column")
-  for (const node of nodes) {
-    solid.insert(root, materializeNode(node, solid))
-  }
-  return root
-}
-
 export function materializeReactive<Node>(nodes: () => readonly ViewNode[], solid: SolidRuntime<Node>): Node {
   const root = solid.createElement("box")
   solid.setProp(root, "flexDirection", "column")
-  solid.insert(root, () => materialize(nodes(), solid))
+  solid.insert(root, () => nodes().map((node) => materializeNode(node, solid)))
   return root
 }
 
@@ -226,6 +220,7 @@ const module: DualTuiPluginModule = {
         if (nextKey !== currentKey) {
           setCurrentView(nextView)
           currentKey = nextKey
+          api.renderer.requestRender()
         }
       } catch (error) {
         if (error instanceof Error) {

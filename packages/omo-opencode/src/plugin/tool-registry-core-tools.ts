@@ -13,7 +13,12 @@ import { createGoalTools } from "../hooks/goal/tools"
 import * as openclawRuntimeDispatch from "../openclaw/runtime-dispatch"
 import { log } from "../shared"
 import { getSisyphusJuniorModelOverride } from "./tool-registry-team-tools"
-import { createNativeSkills, createNativeLoadedSkillsResolver, getPluginInputNativeSkills } from "./native-skills"
+import {
+  applySkillsEnableToNativeSkills,
+  createNativeSkills,
+  createNativeLoadedSkillsResolver,
+  getPluginInputNativeSkills,
+} from "./native-skills"
 import { createSkillContext } from "./skill-context"
 import { createRuntimeSkillsResolver, readRuntimeHostSkills } from "./runtime-skill-resolver"
 import { loadProjectAgents, loadUserAgents } from "../features/claude-code-agent-loader"
@@ -49,12 +54,14 @@ export function createCoreTools(args: {
   const isMultimodalLookerEnabled = !(pluginConfig.disabled_agents ?? []).some(
     (agent) => agent.toLowerCase() === "multimodal-looker",
   )
-  const nativeSkills =
+  const nativeSkills = applySkillsEnableToNativeSkills(
     getPluginInputNativeSkills(ctx) ??
-    createNativeSkills({
-      client: ctx.client,
-      directory: ctx.directory,
-    })
+      createNativeSkills({
+        client: ctx.client,
+        directory: ctx.directory,
+      }),
+    pluginConfig.skills,
+  )
   const getSessionIDForMcp = (): string | undefined => getMainSessionID()
   const getLoadedSkills = isV2PluginInput(ctx)
     ? createNativeLoadedSkillsResolver({

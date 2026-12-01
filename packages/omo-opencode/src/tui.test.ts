@@ -6,21 +6,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { TuiSlotPlugin } from "@opencode-ai/plugin/tui"
+import { unsafeTestValue } from "../../../test-support/unsafe-test-value"
 
-import { MIRROR_SCHEMA_VERSION } from "./features/tui-sidebar/constants"
+import { MIRROR_SCHEMA_VERSION, POLL_INTERVAL_MS } from "./features/tui-sidebar/constants"
 import { writeMirror } from "./features/tui-sidebar/mirror-io"
 import { writeSessionJobsMirror } from "./features/tui-sidebar/session-jobs-mirror"
 import { describeView } from "./features/tui-sidebar/render-view"
 import { TeamSessionCache } from "./features/tui-sidebar/team-session-cache"
 import type { TuiRuntimeSnapshot } from "./features/tui-sidebar/snapshot-schema"
-import tuiModule, {
-  currentTeamSessionId,
-  handleTuiPollError,
-  materializeReactive,
-  navigateToTeamSession,
-  readView,
-  registerSidebarContentSlot,
-} from "./tui"
+import { currentTeamSessionId, materializeReactive, navigateToTeamSession, readView } from "./tui"
 
 type SolidNode = {
   readonly tag: string
@@ -85,8 +79,6 @@ type SidebarApiForTest = {
   }
 }
 
-const originalXdgDataHome = process.env.XDG_DATA_HOME
-
 function snapshotWithActivity(tempDir: string, withActivity = true): TuiRuntimeSnapshot {
   return {
     version: MIRROR_SCHEMA_VERSION,
@@ -119,6 +111,8 @@ function snapshotWithActivity(tempDir: string, withActivity = true): TuiRuntimeS
 
 describe("TUI sidebar polling", () => {
   let tempDir = ""
+  const originalSetTimeout = globalThis.setTimeout
+  const originalXdgDataHome = process.env.XDG_DATA_HOME
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), "omo-tui-test-"))
@@ -126,12 +120,13 @@ describe("TUI sidebar polling", () => {
   })
 
   afterEach(() => {
-    mock.restore()
+    globalThis.setTimeout = originalSetTimeout
     if (originalXdgDataHome === undefined) {
       delete process.env.XDG_DATA_HOME
     } else {
       process.env.XDG_DATA_HOME = originalXdgDataHome
     }
+    mock.restore()
     rmSync(tempDir, { recursive: true, force: true })
   })
 
@@ -140,16 +135,18 @@ describe("TUI sidebar polling", () => {
     const calls: string[] = []
     const disposers: (() => void)[] = []
     let registration: TuiSlotPlugin | undefined
+    let scheduledTicks: Array<() => void | Promise<void>> = []
 
-    mock.module("@opentui/solid", () => ({
-      createElement: (tag: string): SolidNode => ({ tag, props: {}, children: [] }),
-      insert: (parent: SolidNode, child: unknown): void => {
-        parent.children.push(child)
-      },
-      setProp: (node: SolidNode, name: string, value: unknown): void => {
-        node.props[name] = value
-      },
-    }))
+    globalThis.setTimeout = ((callback: () => void | Promise<void>, delay?: number) => {
+      if (delay === POLL_INTERVAL_MS) {
+        scheduledTicks.push(callback)
+        return 1 as unknown as ReturnType<typeof setTimeout>
+      }
+      return originalSetTimeout(callback, delay)
+    }) as typeof setTimeout
+
+    const { default: tuiModule } = await import("./tui")
+    const solid = await import("@opentui/solid")
 
     const api = {
       state: {
@@ -184,7 +181,7 @@ describe("TUI sidebar polling", () => {
       mode: {
         current: () => "base",
       },
-      route: { current: { name: "home" as const }, navigate: () => undefined },
+      route: { current: { name: "session" as const, params: { sessionID: "ses-jobs" } }, navigate: () => undefined },
       event: {
         on: (): (() => void) => () => undefined,
       },
@@ -209,6 +206,10 @@ describe("TUI sidebar polling", () => {
 
     // when
     await Reflect.apply(tuiModule.tui, undefined, [api, undefined, {}])
+    expect(scheduledTicks).toHaveLength(1)
+    const activeTick = scheduledTicks.at(-1)
+    expect(activeTick?.name).toBe("tick")
+    scheduledTicks = []
 
     // then
     expect(calls).toEqual(["register", "register", "render"])
@@ -218,12 +219,39 @@ describe("TUI sidebar polling", () => {
     }
     expect(registration.order).toBe(900)
     expect(Object.keys(registration.slots)).toEqual(["sidebar_content"])
-    expect(registration.slots.sidebar_content).toBeFunction()
-    for (const dispose of disposers) dispose()
+    const renderSidebar = registration.slots.sidebar_content
+    if (!renderSidebar) throw new Error("sidebar slot has no renderer")
+
+    const mountedSidebar = await solid.testRender(
+      () => renderSidebar({ theme: unsafeTestValue(api.theme) }, { session_id: "ses-jobs" }),
+      { width: 80, height: 30 },
+    )
+    try {
+      writeSessionJobsMirror(tempDir, "ses-jobs", [
+        { title: "runtime-job", status: "running", toolCalls: 0, lastTool: null },
+      ])
+      if (!activeTick) throw new Error("sidebar poll was not scheduled")
+      await activeTick()
+      expect(calls).toEqual(["register", "register", "render", "render"])
+      await mountedSidebar.renderOnce()
+      expect(mountedSidebar.captureCharFrame()).toContain("runtime-job")
+
+      writeSessionJobsMirror(tempDir, "ses-jobs", [])
+      const idleTick = scheduledTicks.at(-1)
+      if (!idleTick) throw new Error("next sidebar poll was not scheduled")
+      await idleTick()
+      expect(calls).toEqual(["register", "register", "render", "render", "render"])
+      await mountedSidebar.renderOnce()
+      expect(mountedSidebar.captureCharFrame()).not.toContain("runtime-job")
+    } finally {
+      for (const dispose of disposers) dispose()
+      mountedSidebar.renderer.destroy()
+    }
   })
 
-  it("#given sidebar state changes after the slot mounts #when the host renders again #then the sidebar output is current", () => {
+  it("#given sidebar state changes after the slot mounts #when the host renders again #then the sidebar output is current", async () => {
     // given
+    const { registerSidebarContentSlot } = await import("./tui")
     let state = "initial"
     let registration: { readonly slots: { readonly sidebar_content: () => unknown } } | undefined
     let mountedOutput: unknown
@@ -257,10 +285,11 @@ describe("TUI sidebar polling", () => {
     expect(renderedOutput).toBe("updated")
   })
 
-  it("#given an unexpected Error during polling #when the poll error handler runs #then the error is logged", () => {
+  it("#given an unexpected Error during polling #when the poll error handler runs #then the error is logged", async () => {
     // given
     const pollError = new TypeError("view derivation failed")
     const reportedErrors: Error[] = []
+    const { handleTuiPollError } = await import("./tui")
 
     // when
     handleTuiPollError(pollError, (error) => {
@@ -271,9 +300,10 @@ describe("TUI sidebar polling", () => {
     expect(reportedErrors).toEqual([pollError])
   })
 
-  it("#given a non-Error throw during polling #when the poll error handler runs #then the value is rethrown", () => {
+  it("#given a non-Error throw during polling #when the poll error handler runs #then the value is rethrown", async () => {
     // given
     const thrownValue = "bad poll state"
+    const { handleTuiPollError } = await import("./tui")
 
     expect(() => handleTuiPollError(thrownValue)).toThrow(thrownValue)
   })

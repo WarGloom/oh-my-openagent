@@ -10,7 +10,7 @@ Generated command:
 git ls-files packages/omo-opencode/src packages/omo-codex/src | grep '\.ts$' | sort | xargs awk 'FNR==1 && /^export (\*|\{).*from ["'"'"']@oh-my-opencode\// { print FILENAME }'
 ```
 
-Snapshot date: 2026-08-31. Total shim exports found: 230.
+Snapshot date: 2026-12-01. Total shim exports found: 231.
 
 ## Aggregate By Target Package
 
@@ -21,13 +21,14 @@ Snapshot date: 2026-08-31. Total shim exports found: 230.
 | `@oh-my-opencode/claude-code-compat-core` | 14 |
 | `@oh-my-opencode/delegate-core` | 1 |
 | `@oh-my-opencode/hashline-core` | 10 |
-| `@oh-my-opencode/mcp-client-core` | 21 |
+| `@oh-my-opencode/mcp-client-core` | 20 |
 | `@oh-my-opencode/model-core` | 6 |
 | `@oh-my-opencode/omo-codex` | 41 |
+| `@oh-my-opencode/omo-config-core` | 1 |
 | `@oh-my-opencode/openclaw-core` | 22 |
 | `@oh-my-opencode/rules-engine` | 4 |
-| `@oh-my-opencode/skills-loader-core` | 30 |
-| `@oh-my-opencode/team-core` | 37 |
+| `@oh-my-opencode/skills-loader-core` | 34 |
+| `@oh-my-opencode/team-core` | 34 |
 | `@oh-my-opencode/tmux-core` | 4 |
 | `@oh-my-opencode/utils` | 38 |
 
@@ -79,9 +80,14 @@ Snapshot date: 2026-08-31. Total shim exports found: 230.
 | `packages/omo-opencode/src/cli/install-codex/types.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/provider-model-id-transform.ts` | `@oh-my-opencode/model-core` |
 | `packages/omo-opencode/src/config/schema/git-env-prefix.ts` | `@oh-my-opencode/skills-loader-core` |
+| `packages/omo-opencode/src/config/schema/runtime-fallback.ts` | `@oh-my-opencode/omo-config-core` |
 | `packages/omo-opencode/src/config/schema/team-mode.ts` | `@oh-my-opencode/team-core` |
 | `packages/omo-opencode/src/features/boulder-state/format-duration.ts` | `@oh-my-opencode/utils` |
 | `packages/omo-opencode/src/features/boulder-state/top-level-task.ts` | `@oh-my-opencode/boulder-state` |
+| `packages/omo-opencode/src/features/builtin-skills/skills.ts` | `@oh-my-opencode/skills-loader-core` |
+| `packages/omo-opencode/src/features/builtin-skills/skills/customize-opencode.ts` | `@oh-my-opencode/skills-loader-core` |
+| `packages/omo-opencode/src/features/builtin-skills/skills/index.ts` | `@oh-my-opencode/skills-loader-core` |
+| `packages/omo-opencode/src/features/builtin-skills/skills/team-mode.ts` | `@oh-my-opencode/skills-loader-core` |
 | `packages/omo-opencode/src/features/claude-code-agent-loader/agent-definitions-loader.ts` | `@oh-my-opencode/claude-code-compat-core` |
 | `packages/omo-opencode/src/features/claude-code-agent-loader/claude-model-mapper.ts` | `@oh-my-opencode/claude-code-compat-core` |
 | `packages/omo-opencode/src/features/claude-code-agent-loader/index.ts` | `@oh-my-opencode/claude-code-compat-core` |
@@ -137,7 +143,6 @@ Snapshot date: 2026-08-31. Total shim exports found: 230.
 | `packages/omo-opencode/src/features/skill-mcp-manager/http-client.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/skill-mcp-manager/index.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/skill-mcp-manager/manager.ts` | `@oh-my-opencode/mcp-client-core` |
-| `packages/omo-opencode/src/features/skill-mcp-manager/oauth-handler.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/skill-mcp-manager/stdio-client.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/skill-mcp-manager/types.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/team-mode/member-parser.ts` | `@oh-my-opencode/team-core` |

@@ -126,7 +126,7 @@ describe("model-error-classifier usage and quota limits", () => {
 
     //#then
     expect(results).toEqual([
-      [false, undefined],
+      [true, "context_overflow"],
       [false, undefined],
     ])
   })
