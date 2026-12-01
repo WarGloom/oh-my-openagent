@@ -310,6 +310,58 @@ describe("createCompactionContextInjector recovery", () => {
     expect(queuedRecoveryCall?.tools).toEqual({ bash: true })
   })
 
+  it("#given recovery queued behind a prompt hold #when runtime fallback switches the session model before the queue drains #then the stale checkpoint model is not dispatched", async () => {
+    //#given
+    const sessionID = "ses_recovery_queued_model_moved"
+    const neon = { providerID: "meridian-agy", modelID: "gemini-4-neon-medium", variant: "high" }
+    const sonnet = { providerID: "anthropic", modelID: "claude-sonnet-5-5", variant: "high" }
+    setCompactionAgentConfigCheckpoint(sessionID, { agent: "atlas", model: neon, tools: { bash: true } })
+    const onNeon = [{ info: { role: "user", agent: "atlas", model: neon } }]
+    const onSonnet = [...onNeon, { info: { role: "user", agent: "atlas", model: sonnet } }]
+    let queued = false
+    let resolveDecision: () => void = () => {}
+    const decision = new Promise<void>((resolve) => {
+      resolveDecision = resolve
+    })
+    const calls: PromptAsyncInput[] = []
+    const ctx = {
+      client: {
+        session: {
+          messages: async (input: { path: { id: string }; query?: unknown }) => {
+            if (queued && input.query === undefined) resolveDecision()
+            return { data: queued ? onSonnet : onNeon }
+          },
+          promptAsync: async (input: PromptAsyncInput) => {
+            calls.push(input)
+            if (queued) resolveDecision()
+            return {}
+          },
+        },
+      },
+      directory: "/tmp/test",
+    }
+    const hook = createCompactionContextInjector({ ctx })
+    await dispatchInternalPrompt({
+      mode: "async",
+      client: ctx.client,
+      sessionID,
+      source: "test-peer-hold",
+      settleMs: 0,
+      postDispatchHoldMs: 1000,
+      input: { path: { id: sessionID }, body: { parts: [{ type: "text", text: "peer message" }] } },
+    })
+    calls.splice(0)
+    await hook.event({ event: { type: "session.compacted", properties: { sessionID } } })
+
+    //#when
+    queued = true
+    releasePromptAsyncReservation(sessionID, "test-release", { reservedBy: "test-peer-hold" })
+    await decision
+
+    //#then
+    expect(calls).toEqual([])
+  })
+
   it("marks the recovery prompt as synthetic compaction continuation", async () => {
     //#given
     const promptAsyncRecorder = createPromptAsyncRecorder()

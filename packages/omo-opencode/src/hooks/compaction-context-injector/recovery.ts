@@ -160,6 +160,18 @@ export function createRecoveryLogic(
           source: "compaction-context-injector",
           queueBehavior: "enqueue",
           input,
+          // A queued recovery must not undo a model switch made after it was queued, such as a runtime fallback.
+          shouldDispatch: async () => {
+            if (!model) return true
+            const currentModel = (await resolveSessionPromptConfig(ctx, sessionID)).model
+            if (validateCheckpointModel(model, currentModel)) return true
+            log(`[compaction-context-injector] Dropping queued recovery for a model the session no longer uses`, {
+              sessionID,
+              model,
+              currentModel,
+            })
+            return false
+          },
         })
         tailState.lastRecoveryAttemptAt = now
         log(`[compaction-context-injector] Recovery queued after promptAsync gate`, {
