@@ -14,7 +14,7 @@ host_oid=f85d58e90aa65a6ca09522008cb17dee01d204bf
 host_checkout_oid=f85d58e90aa65a6ca09522008cb17dee01d204bf
 host_hash=84ae3667ad22c231242d0be5ed91662b6eae7c92dcd405aad0ba90692a341337
 old_host_hash=d3f0edae70ef7da9c96ebd4fb9239aedda359e8e555159d02f7bbdf1d2832a9d
-host_candidate=$ws/.tmp/v2-host-local-969d582460/cli-linux-x64/bin/opencode
+host_candidate=$ws/.tmp/v2-host-local-f85d58e90a/cli-linux-x64/bin/opencode
 paths=(dist packages/lsp-tools-mcp/dist packages/lsp-daemon/dist packages/git-bash-mcp/dist packages/shared-skills/skills)
 
 fail() {
