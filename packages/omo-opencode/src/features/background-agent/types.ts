@@ -133,6 +133,7 @@ export interface BackgroundTask {
   attempts?: BackgroundTaskAttempt[]
   /** ID of the currently active attempt */
   currentAttemptID?: string
+  ownerCancelledAttemptID?: string
 
   /** Last message count for stability detection */
   lastMsgCount?: number

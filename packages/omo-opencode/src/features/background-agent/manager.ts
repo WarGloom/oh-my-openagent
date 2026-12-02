@@ -3807,6 +3807,7 @@ export class BackgroundManager {
     taskId: string,
     options?: {
       source?: string
+      ownerSessionID?: string
       reason?: string
       abortSession?: boolean
       skipNotification?: boolean
@@ -3822,6 +3823,8 @@ export class BackgroundManager {
 
     const source = options?.source ?? "cancel"
     const terminalCancellation = source === "background_cancel"
+    const ownerCancelledAttemptID =
+      terminalCancellation && options?.ownerSessionID === task.parentSessionId ? task.currentAttemptID : undefined
     const abortSession = options?.abortSession !== false
     const reason = options?.reason
 
@@ -3871,6 +3874,9 @@ export class BackgroundManager {
       if (reason) {
         task.error = reason
       }
+    }
+    if (ownerCancelledAttemptID && task.currentAttemptID === ownerCancelledAttemptID && task.nativeRun) {
+      task.ownerCancelledAttemptID = ownerCancelledAttemptID
     }
     this.clearFallbackRetryResultsForTask(task)
     clearProviderAutoRetryDeferral(task)

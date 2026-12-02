@@ -33,6 +33,7 @@ export function createBackgroundCancel(manager: BackgroundManager, _client: Back
             // while the parent session is still active, instead of self-notifying immediately.
             const cancelled = await manager.cancelTask(task.id, {
               source: "background_cancel",
+              ownerSessionID: toolContext.sessionID,
               abortSession: originalStatus === "running",
             })
             if (!cancelled) continue
@@ -77,6 +78,7 @@ Only running or pending tasks can be cancelled.`
         // while the parent session is still active, instead of self-notifying immediately.
         const cancelled = await manager.cancelTask(task.id, {
           source: "background_cancel",
+          ownerSessionID: toolContext.sessionID,
           abortSession: task.status === "running",
         })
         if (!cancelled) {
