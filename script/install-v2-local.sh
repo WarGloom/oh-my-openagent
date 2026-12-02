@@ -120,17 +120,20 @@ except (OSError, ValueError, KeyError):
 # The service stops only at a safe boundary: it first lets the model steps in flight finish (`service stop --drain`).
 drain_seconds=600
 unprotected=0
-while [[ ${1:-} == --drain-seconds=* || ${1:-} == --unprotected-restart ]]; do
+migration_backup=0
+while [[ ${1:-} == --drain-seconds=* || ${1:-} == --unprotected-restart || ${1:-} == --migration-backup ]]; do
 	case $1 in
 	--drain-seconds=*)
 		drain_seconds=${1#*=}
 		[[ $drain_seconds =~ ^[1-9][0-9]*$ ]] || fail '--drain-seconds= takes a positive number of seconds.' ;;
 	--unprotected-restart) unprotected=1 ;;
+	--migration-backup) migration_backup=1 ;;
 	esac
 	shift
 done
 stop_options=(--drain-seconds="$drain_seconds")
 ((unprotected)) && stop_options+=(--unprotected-restart)
+((migration_backup)) && stop_options+=(--migration-backup)
 operation=${1:-install}
 profile=port
 case $operation in
@@ -138,6 +141,12 @@ case $operation in
 	profile=${3:-port}
 	[[ $profile == port || $profile == dev ]] || fail 'Activation profile must be port or dev.' ;;
 esac
+if ((migration_backup)) && [[ $profile != port || ( $operation != --activate-built-detached && $operation != --detached-worker ) ]]; then
+	fail "--migration-backup requires standard detached activation."
+fi
+if (( migration_backup && unprotected )); then
+	fail "--migration-backup cannot be combined with --unprotected-restart."
+fi
 if [[ $operation == --detached-worker ]]; then
 	[[ $(</proc/self/cgroup) == */opencode-v2-activate-"$profile"-"${4:-}".service ]] || fail 'Detached worker is outside its activation unit.'
 	export PATH=/home/nikita/.local/bin:/home/nikita/.nvm/versions/node/v24.16.0/bin:/usr/bin:/bin
@@ -171,7 +180,7 @@ install) [[ $# == 0 ]] || fail 'Default installation takes no arguments.' ;;
 --activate-built-detached) [[ $# == 2 || ( $# == 3 && $3 == dev ) ]] || fail '--activate-built-detached requires a build evidence directory and optional dev profile.' ;;
 --detached-worker) [[ $# == 4 && $4 =~ ^[1-9][0-9]*$ && ${INVOCATION_ID:-} =~ ^[a-f0-9]{32}$ ]] || fail 'Detached worker requires a transient user unit.' ;;
 --activate-built) [[ $# == 2 ]] || fail '--activate-built requires a build evidence directory.' ;;
-*) fail 'Usage: script/install-v2-local.sh [--drain-seconds=N] [--unprotected-restart] [--build-only | --activate-built EVIDENCE | --activate-built-detached EVIDENCE [dev]]' ;;
+*) fail 'Usage: script/install-v2-local.sh [--drain-seconds=N] [--unprotected-restart] [--migration-backup] [--build-only | --activate-built EVIDENCE | --activate-built-detached EVIDENCE [dev]]' ;;
 esac
 # Stopping the service from inside it would hold every session on this caller's own tool call until the limit, and an
 # unprotected stop would end this installer with the service. Only the detached worker stops it from outside.
@@ -404,6 +413,52 @@ stop_service() {
 	lab service stop --drain "$drain_seconds"
 }
 
+create_migration_backup() {
+	local root="$evidence/previous/application-state" db=/home/nikita/.local/share/opencode/opencode-local.db blobs=/home/nikita/.local/share/opencode/blobs tmp blob_rows=0 blob_path blob_size
+	(( migration_backup )) || return 0
+	[[ $profile == port && $operation == --detached-worker ]] || fail "Migration backup requires standard detached activation."
+	[[ ! -e "$root" ]] || fail "Migration backup destination already exists."
+	tmp="$evidence/previous/.application-state.$stamp.tmp"
+	mkdir -m 0700 "$tmp" || fail "Cannot create migration backup directory."
+	if [[ -e "$db" ]]; then
+		command -v sqlite3 >/dev/null || fail "sqlite3 is required for migration backup."
+		sqlite3 -readonly "$db" ".backup '$tmp/opencode-local.db'" || fail "SQLite backup failed."
+		chmod 0600 "$tmp/opencode-local.db"
+		sqlite3 -readonly "$tmp/opencode-local.db" "PRAGMA integrity_check;" | grep -Fxq ok || fail "Migration backup integrity check failed."
+		printf "database=present\n" >"$tmp/manifest"
+	else
+		: >"$tmp/database.absent"; chmod 0600 "$tmp/database.absent"
+		printf "database=absent\n" >"$tmp/manifest"
+	fi
+	if [[ -d "$blobs" ]]; then
+		mkdir -m 0700 "$tmp/blobs"; cp -a --reflink=auto "$blobs/." "$tmp/blobs/" || fail "Blob backup failed."
+		( cd "$blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$tmp/source-blobs.sha256"
+		( cd "$tmp/blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$tmp/blobs.sha256"
+		cmp -s "$tmp/source-blobs.sha256" "$tmp/blobs.sha256" || fail "Blob backup differs from source."
+		if [[ -e "$db" ]]; then
+			blob_rows=$(sqlite3 -readonly "$tmp/opencode-local.db" "SELECT count(*) FROM blob_v2;") || fail "Cannot inspect blob rows."
+			if [[ $blob_rows =~ ^[1-9][0-9]*$ ]]; then
+				sqlite3 -readonly -separator "|" "$tmp/opencode-local.db" "SELECT id,bytes FROM blob_v2;" >"$tmp/referenced-blobs" || fail "Cannot enumerate referenced blobs."
+				while IFS="|" read -r blob_path blob_size; do
+					[[ $blob_path == /* ]] && fail "Blob path is absolute."
+					[[ $blob_path != *..* ]] || fail "Blob path escapes blob root."
+					[[ -f "$blobs/$blob_path" && -f "$tmp/blobs/$blob_path" ]] || fail "Referenced blob is missing."
+					[[ $(stat -c %s "$tmp/blobs/$blob_path") == "$blob_size" ]] || fail "Referenced blob size mismatch."
+				done <"$tmp/referenced-blobs"
+			fi
+		fi
+		printf "blobs=present;rows=%s\n" "${blob_rows:-0}" >>"$tmp/manifest"
+	else
+		if [[ -e "$db" ]]; then
+			blob_rows=$(sqlite3 -readonly "$tmp/opencode-local.db" "SELECT count(*) FROM blob_v2;") || fail "Cannot inspect blob rows."
+			[[ $blob_rows == 0 ]] || fail "Blob rows exist but blob directory is absent."
+		fi
+		: >"$tmp/blobs.absent"; chmod 0600 "$tmp/blobs.absent"
+		printf "blobs=absent;rows=%s\n" "${blob_rows:-0}" >>"$tmp/manifest"
+	fi
+	chmod 0600 "$tmp/manifest"; mv -T "$tmp" "$root" || fail "Cannot publish migration backup."
+}
+
 # Runs only after stop_service, so it starts a stopped service and has nothing to drain.
 restart_service() {
 	if [[ $operation != --detached-worker ]]; then
@@ -439,6 +494,7 @@ printf '\n- Install checkpoint: OMO commit `%s`, host commit `%s`, host SHA-256 
 	"$omo_oid" "$host_oid" "$host_hash" "$evidence" "$copy" >"$evidence/activation-checkpoint.md"
 
 activation=0
+started_replacement=0
 host_swapped=0
 moved=()
 rollback() {
@@ -451,6 +507,10 @@ rollback() {
 		if ! stop_service >>"$evidence/rollback.log" 2>&1; then
 			printf 'The replacement %s service was not drained; stopping it without a drain.\n' "$profile" >>"$evidence/rollback.log"
 			lab service stop >>"$evidence/rollback.log" 2>&1
+		fi
+		if ((migration_backup && started_replacement)); then
+			printf 'Activation failed after replacement start; old service not started; operator must verify/restore pair: %s\n' "$evidence" | tee -a "$evidence/failure.log" >&2
+			exit "$result"
 		fi
 		restored=1
 		for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
@@ -490,6 +550,7 @@ The $profile service was not stopped and nothing was changed. If it predates dra
 Stopping the $profile service failed after it exited; restarting it."
 fi
 activation=1
+create_migration_backup
 identity
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
 if [[ $installed_host_hash != "$host_hash" ]]; then
@@ -506,6 +567,7 @@ for path in "${paths[@]}"; do
 done
 
 printf 'Starting replacement service; evidence: %s\n' "$evidence"
+started_replacement=1
 if [[ $operation == --detached-worker ]]; then
 	restart_service 2>&1 | tee "$evidence/restart.log"
 else

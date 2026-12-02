@@ -305,7 +305,9 @@ test("the detached submission returns before anything drains or stops the servic
       root=$1
       service_pid=$2
       operation=--activate-built-detached profile=port evidence=$root canonical_repo=/fixture/omo
+      migration_backup=1
       stop_options=(--drain-seconds=600)
+      ((migration_backup)) && stop_options+=(--migration-backup)
       fail() { printf 'FAIL %s\\n' "$*"; exit 1; }
       registered_pid() { printf '%s\\n' "$service_pid"; }
       lab() { printf 'lab %s\\n' "$*" >>"$root/calls"; }
@@ -320,6 +322,7 @@ test("the detached submission returns before anything drains or stops the servic
     expect(await Bun.file(join(root, "calls")).exists()).toBe(false)
     const submitted = (await readFile(join(root, "submitted"), "utf8")).split("\n")
     expect(submitted).toContain("--drain-seconds=600")
+    expect(submitted).toContain("--migration-backup")
     expect(submitted.slice(submitted.indexOf("--detached-worker"))).toEqual([
       "--detached-worker",
       root,
