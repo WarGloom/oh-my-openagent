@@ -8,6 +8,7 @@ import { backgroundTaskRecord, encodeBackgroundTask } from "./background-task-re
 import { cleanupNativeFixtures, cleanups, completedFixture } from "./native-subagent-jobs-test-fixture"
 import { V2BackgroundLifecycle } from "./background-lifecycle"
 import { createBackgroundCancel } from "../tools/background-task/create-background-cancel"
+import { releaseAllPromptAsyncReservationsForTesting } from "../shared/prompt-async-gate"
 
 afterEach(cleanupNativeFixtures)
 
@@ -361,7 +362,7 @@ describe("native task entrypoint retained continuation", () => {
     expect(f.starts).toEqual(starts)
   })
 
-  it.each(["archive", "restart"] as const)("explains an owner cancellation from %s only to that parent", async (source) => {
+  it.each(["archive", "restart", "restored", "restored-legacy"] as const)("denies cancelled continuation from %s", async (source) => {
     // given a second admission after a successful attempt on the same child
     const f = await completedFixture()
     let manager = f.manager
@@ -387,24 +388,44 @@ describe("native task entrypoint retained continuation", () => {
     )
     expect(result).toContain(f.task.id)
     await removed.promise
-    if (source === "restart") {
+    const restored = source === "restored" || source === "restored-legacy"
+    if (source !== "archive") {
       await manager.shutdown()
       clearBackgroundTaskRegistryForTesting()
+      releaseAllPromptAsyncReservationsForTesting()
       manager = new BackgroundManager({
         pluginContext: f.input,
         nativeJobs: f.createJobs(),
         preserveSessionsOnShutdown: true,
       })
       cleanups.push(() => manager.shutdown())
+      if (restored) {
+        const storage = f.context.storage
+        if (!storage) throw new Error("native fixture storage missing")
+        if (source === "restored-legacy") {
+          const key = `background-task/${encodeURIComponent(f.context.location.directory)}/${f.task.id}`
+          const record = backgroundTaskRecord.parse(await storage.get(key))
+          await storage.set(key, encodeBackgroundTask({ ...record, ownerCancelledAttemptID: undefined }))
+        }
+        const lifecycle = new V2BackgroundLifecycle(f.context, storage)
+        await lifecycle.load()
+        lifecycle.connect(manager)
+        cleanups.push(() => lifecycle.dispose())
+        expect(manager.findBySession(f.sessionID)?.status).toBe("cancelled")
+      }
       await manager.restoreNativeJobs()
     }
 
     // when the original parent or an unrelated parent tries to continue the child
     await expect(f.execute(manager, "foreign", {}, "foreign-parent")).rejects.toThrow(
-      /^Retained-session recovery denied: (no owned|task ownership or storage identity mismatch)/,
+      restored
+        ? /^Task belongs to a different parent session$/
+        : /^Retained-session recovery denied: (no owned|task ownership or storage identity mismatch)/,
     )
     await expect(f.execute(manager, "owned")).rejects.toThrow(
-      /owner cancelled .*cannot be resumed.*do not substitute another agent/i,
+      source === "restored-legacy"
+        ? /^Retained-session recovery denied: no owned/
+        : /owner cancelled .*cannot be resumed.*do not substitute another agent/i,
     )
 
     // A mismatched host receipt cannot prove the reason or make the attempt resumable.

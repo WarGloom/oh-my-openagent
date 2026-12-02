@@ -146,6 +146,8 @@ import {
   archiveBackgroundTask,
   forgetBackgroundTask,
   getRegisteredBackgroundTask,
+  isOwnerCancelledAttempt,
+  MISSING_RETAINED_TASK_ERROR,
   rememberBackgroundTask,
   retainBackgroundTaskForReload,
   takeBackgroundTasksAfterReload,
@@ -2185,6 +2187,14 @@ export class BackgroundManager {
 
     if (!existingTask.sessionId) {
       throw new Error(`Task has no sessionID: ${existingTask.id}`)
+    }
+
+    // Restored cancellations outlive the process-local prompt fence.
+    if (this.nativeJobs && existingTask.nativeAdmissionID && existingTask.status === "cancelled") {
+      if (existingTask.parentSessionId === input.parentSessionId && isOwnerCancelledAttempt(existingTask)) {
+        await this.nativeJobs.recover?.(input.sessionId, input.parentSessionId, existingTask)
+      }
+      throw new Error(MISSING_RETAINED_TASK_ERROR)
     }
 
     if (this.activeSyncClaims.has(existingTask.id)) {
