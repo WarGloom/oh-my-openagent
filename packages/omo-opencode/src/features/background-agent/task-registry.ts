@@ -100,6 +100,7 @@ function cloneRegisteredTask(task: BackgroundTask): BackgroundTask {
     retryNotification: task.retryNotification ? { ...task.retryNotification } : undefined,
     attempts: cloneAttempts(task.attempts),
     currentAttemptID: task.currentAttemptID,
+    ownerCancelledAttemptID: task.ownerCancelledAttemptID,
     lastMsgCount: task.lastMsgCount,
     stablePolls: task.stablePolls,
     consecutiveMissedPolls: task.consecutiveMissedPolls,
@@ -188,6 +189,14 @@ export function takeBackgroundTasksAfterReload(directory: string): BackgroundTas
 export const MISSING_RETAINED_TASK_ERROR =
   "Retained-session recovery denied: no owned completed task with trusted agent/model metadata. The archive may have expired or the process restarted; do not substitute another agent."
 
+export function isOwnerCancelledAttempt(task: BackgroundTask): boolean {
+  return (
+    task.status === "cancelled" &&
+    task.currentAttemptID !== undefined &&
+    task.ownerCancelledAttemptID === task.currentAttemptID
+  )
+}
+
 function reserveRecoveryClaim(
   registry: BackgroundTaskRegistry,
   sessionID: string,
@@ -214,7 +223,8 @@ export function claimRetainedSessionRecovery(
   const task = [...registry.completedTasks.values()].find((candidate) => candidate.sessionId === sessionID)
   if (
     !task ||
-    (task.status !== "completed" && !(policy === "native-terminal" && task.status === "error")) ||
+    (task.status !== "completed" &&
+      !(policy === "native-terminal" && (task.status === "error" || isOwnerCancelledAttempt(task)))) ||
     task.parentSessionId !== parentSessionID ||
     !task.agent ||
     !task.model

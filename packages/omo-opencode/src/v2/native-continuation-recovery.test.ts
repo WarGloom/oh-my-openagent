@@ -7,6 +7,7 @@ import {
 import { backgroundTaskRecord, encodeBackgroundTask } from "./background-task-record"
 import { cleanupNativeFixtures, cleanups, completedFixture } from "./native-subagent-jobs-test-fixture"
 import { V2BackgroundLifecycle } from "./background-lifecycle"
+import { createBackgroundCancel } from "../tools/background-task/create-background-cancel"
 
 afterEach(cleanupNativeFixtures)
 
@@ -358,6 +359,63 @@ describe("native task entrypoint retained continuation", () => {
     expect(f.manager.findBySession(receipt.childSessionID)).toBeUndefined()
     expect(f.rows.size).toBe(admissions)
     expect(f.starts).toEqual(starts)
+  })
+
+  it.each(["archive", "restart"] as const)("explains an owner cancellation from %s only to that parent", async (source) => {
+    // given a second admission after a successful attempt on the same child
+    const f = await completedFixture()
+    let manager = f.manager
+    const started = f.nextStart()
+    await f.execute(manager)
+    await started
+    const removed = Promise.withResolvers<void>()
+    cleanups.push(manager.onVisibleChange(() => {
+      if (!manager.findBySession(f.sessionID)) removed.resolve()
+    }))
+    const result = await createBackgroundCancel(manager, f.input.client).execute(
+      source === "archive" ? { all: true } : { taskId: f.task.id },
+      {
+        sessionID: "parent",
+        agent: "parent-agent",
+        messageID: "cancel-message",
+        directory: f.input.directory,
+        worktree: f.input.directory,
+        abort: new AbortController().signal,
+        metadata: async () => {},
+        ask: async () => {},
+      },
+    )
+    expect(result).toContain(f.task.id)
+    await removed.promise
+    if (source === "restart") {
+      await manager.shutdown()
+      clearBackgroundTaskRegistryForTesting()
+      manager = new BackgroundManager({
+        pluginContext: f.input,
+        nativeJobs: f.createJobs(),
+        preserveSessionsOnShutdown: true,
+      })
+      cleanups.push(() => manager.shutdown())
+      await manager.restoreNativeJobs()
+    }
+
+    // when the original parent or an unrelated parent tries to continue the child
+    await expect(f.execute(manager, "foreign", {}, "foreign-parent")).rejects.toThrow(
+      /^Retained-session recovery denied: (no owned|task ownership or storage identity mismatch)/,
+    )
+    await expect(f.execute(manager, "owned")).rejects.toThrow(
+      /owner cancelled .*cannot be resumed.*do not substitute another agent/i,
+    )
+
+    // A mismatched host receipt cannot prove the reason or make the attempt resumable.
+    const latest = [...f.rows.values()].at(-1)
+    if (!latest?.run) throw new Error("native run missing")
+    f.rows.set(latest.admissionID, { ...latest, run: { ...latest.run, generation: "different" } })
+    await expect(f.execute(manager, "mismatched")).rejects.toThrow(/^Retained-session recovery denied: no owned/)
+
+    // then neither call starts work or admits a new generation
+    expect(f.rows.size).toBe(2)
+    expect(f.starts).toEqual([f.sessionID, f.sessionID])
   })
 
   it("rejects another continuation after recovery adoption queues behind an occupied permit", async () => {

@@ -287,9 +287,10 @@ export async function completedFixture(status: "completed" | "error" = "complete
     manager: BackgroundManager,
     callID = "continue",
     selection: Pick<DelegateTaskArgs, "subagent_type" | "required_model" | "category"> = {},
+    parentSessionID = "parent",
   ) => {
     const context = {
-      sessionID: "parent",
+      sessionID: parentSessionID,
       messageID: "followup-message",
       agent: "parent-agent",
       callID,

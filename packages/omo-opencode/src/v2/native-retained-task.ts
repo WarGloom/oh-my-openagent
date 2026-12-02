@@ -1,4 +1,5 @@
 import type { BackgroundTask } from "../features/background-agent/types"
+import { isOwnerCancelledAttempt, MISSING_RETAINED_TASK_ERROR } from "../features/background-agent/task-registry"
 import type { V2ModelRef, V2PluginContext, V2SessionMessage } from "./context-types"
 import type { NativeSubagentDomain } from "./native-subagent-types"
 import { normalizeReasoning } from "@oh-my-opencode/model-core"
@@ -53,6 +54,9 @@ export async function recoverNativeTask(
   const task = durable ?? request.archived
   if (!task) return undefined
   const archived = request.archived
+  const ownerCancelled =
+    isOwnerCancelledAttempt(task) &&
+    (!archived || (isOwnerCancelledAttempt(archived) && archived.currentAttemptID === task.currentAttemptID))
   if (
     durable &&
     archived &&
@@ -69,10 +73,11 @@ export async function recoverNativeTask(
   ) {
     throw new NativeContinuationRecoveryError("retained task identity or generation mismatch")
   }
+  if (archived?.status === "cancelled" && !ownerCancelled) throw new Error(MISSING_RETAINED_TASK_ERROR)
   if (
     task.sessionId !== request.sessionID ||
     task.parentSessionId !== request.parentSessionID ||
-    (task.status !== "completed" && task.status !== "error") ||
+    (task.status !== "completed" && task.status !== "error" && !ownerCancelled) ||
     !task.agent ||
     !task.model ||
     !task.nativeAdmissionID ||
@@ -81,7 +86,8 @@ export async function recoverNativeTask(
   ) {
     throw new NativeContinuationRecoveryError("no owned completed or failed native task with trusted metadata")
   }
-  const receipt = await owner.domain.get({ admissionID: task.nativeAdmissionID })
+  const lookup = owner.domain.get({ admissionID: task.nativeAdmissionID })
+  const receipt = await (ownerCancelled ? lookup.catch(() => undefined) : lookup)
   if (
     !receipt ||
     receipt.parentSessionID !== request.parentSessionID ||
@@ -92,7 +98,13 @@ export async function recoverNativeTask(
     receipt.status !== task.status ||
     receipt.revoked
   ) {
+    if (ownerCancelled) throw new Error(MISSING_RETAINED_TASK_ERROR)
     throw new NativeContinuationRecoveryError("native admission is missing, active, cancelled, revoked or mismatched")
+  }
+  if (ownerCancelled) {
+    throw new NativeContinuationRecoveryError(
+      "the owner cancelled the latest attempt. It cannot be resumed; do not substitute another agent.",
+    )
   }
   if (task.nativeProvisioningAdmissionID) {
     const anchor = await owner.domain.get({ admissionID: task.nativeProvisioningAdmissionID })
