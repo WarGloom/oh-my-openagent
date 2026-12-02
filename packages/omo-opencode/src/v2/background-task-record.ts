@@ -56,6 +56,7 @@ export const backgroundTaskRecord = z.object({
     .optional(),
   attemptCount: z.number().optional(),
   currentAttemptID: z.string().optional(),
+  ownerCancelledAttemptID: z.string().optional(),
   attempts: z
     .array(
       z.object({
