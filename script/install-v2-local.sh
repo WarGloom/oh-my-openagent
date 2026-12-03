@@ -427,7 +427,7 @@ create_migration_backup() {
 		fi
 		chmod 0600 "$tmp/opencode-local.db"
 		# Checkpoint only the private clone. A stopped server can still leave committed frames in its WAL.
-		checkpoint=$(timeout 60s sqlite3 -batch -bail "$tmp/opencode-local.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA quick_check;') || fail 'SQLite backup validation failed or timed out.'
+		checkpoint=$(sqlite3 -batch -bail "$tmp/opencode-local.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA quick_check;') || fail 'SQLite backup validation failed.'
 		[[ $checkpoint == $'0|0|0\nok' || $checkpoint == $'0|-1|-1\nok' ]] || fail 'SQLite backup failed checkpoint or quick_check.'
 		printf "database=present\n" >"$tmp/manifest"
 	else
