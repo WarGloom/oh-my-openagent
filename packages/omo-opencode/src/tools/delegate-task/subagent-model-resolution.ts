@@ -10,7 +10,7 @@ import { AGENT_MODEL_REQUIREMENTS, type FallbackEntry } from "../../shared/model
 import { log } from "../../shared/logger"
 import { getAvailableModelsForDelegateTask } from "./available-models"
 import { applyCategoryParams } from "./delegated-model-config"
-import type { ExecutorContext } from "./executor-types"
+import type { ExecutorContext, ModelRoutingContext } from "./executor-types"
 import { applyFallbackEntrySettings } from "./fallback-entry-settings"
 import { resolveEffectiveFallbackEntry } from "./fallback-entry-resolution"
 import { resolveModelForDelegateTask } from "./model-selection"
@@ -30,7 +30,7 @@ function findAgentOverride(agentOverrides: AgentOverrides | undefined, agentConf
 export async function resolveSubagentModel(
   agentToUse: string,
   matchedAgent: AgentInfo,
-  executorCtx: ExecutorContext,
+  executorCtx: ModelRoutingContext,
   namedModelRouting?: NamedAgentModelRequest,
 ): Promise<ResolvedSubagentModel> {
   let categoryModel = undefined
@@ -59,15 +59,17 @@ export async function resolveSubagentModel(
       : [...chainConfig.models]
   const declarations = executorCtx.jevRouting?.named_agent_tiers
   const useNamedPlan = namedModelRouting && declarations && Object.hasOwn(declarations, agentConfigKey)
-  const available = await getAvailableModelsForDelegateTask(
-    executorCtx.client,
-    Boolean(useNamedPlan && executorCtx.manager.nativeJobs),
-  )
+  const available =
+    executorCtx.routingAvailableModels ??
+    (await getAvailableModelsForDelegateTask(
+      executorCtx.client,
+      Boolean(useNamedPlan && executorCtx.manager?.nativeJobs),
+    ))
   const unavailable = await getNativeUnavailableModels(executorCtx.client)
   if (namedModelRouting && agentOverride?.models_distribution === "round_robin") {
     await recordNamedRoutingSkip({
       agent: agentConfigKey,
-      surface: "task",
+      surface: namedModelRouting.surface ?? "task",
       parentSessionID: namedModelRouting.parentSessionID,
       reason: "pinned_by_rule",
     })

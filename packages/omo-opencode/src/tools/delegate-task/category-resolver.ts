@@ -2,7 +2,7 @@ import { recordJevRouting, type JevDecisionRecord } from "./jev-routing-ledger"
 import type { ModelFallbackInfo } from "../../features/task-toast-manager/types"
 import { getNativeUnavailableModels } from "../../hooks/runtime-fallback/native-controller"
 import type { DelegateTaskArgs } from "./types"
-import type { ExecutorContext } from "./executor-types"
+import type { ModelRoutingContext } from "./executor-types"
 import type { FallbackEntry } from "../../shared/model-requirements"
 import { canonicalCategoryName } from "@oh-my-opencode/omo-config-core"
 import { mergeCategories } from "../../shared/merge-categories"
@@ -38,7 +38,7 @@ function fallbackEntryKey(entry: FallbackEntry): string {
     .join(",")}/${entry.model.toLowerCase()}`
 }
 
-function resolveSisyphusJuniorOverride(agentOverrides: ExecutorContext["agentOverrides"]) {
+function resolveSisyphusJuniorOverride(agentOverrides: ModelRoutingContext["agentOverrides"]) {
   return (
     agentOverrides?.["sisyphus-junior"] ??
     Object.entries(agentOverrides ?? {}).find(([key]) => getAgentConfigKey(key) === "sisyphus-junior")?.[1]
@@ -75,7 +75,7 @@ const JEV_OPINION_CONFIDENCE = 0.8
 
 export async function resolveCategoryExecution(
   args: DelegateTaskArgs,
-  executorCtx: ExecutorContext,
+  executorCtx: ModelRoutingContext,
   inheritedModel: string | undefined,
   systemDefaultModel: string | undefined,
 ): Promise<CategoryResolutionResult> {
@@ -189,6 +189,8 @@ export async function resolveCategoryExecution(
 
   const configuredCategory = userCategories?.[categoryName]
   if (configuredCategory?.models_distribution === "round_robin" && configuredCategory.models?.length) {
+    if (executorCtx.jevSurface === "codemode")
+      return categoryResolutionError("This category requires task round-robin dispatch. Use OMO task for this brief.")
     userCategories = {
       ...userCategories,
       [categoryName]: {
@@ -199,9 +201,10 @@ export async function resolveCategoryExecution(
   }
 
   const availableModels = new Set(
-    [...(await getAvailableModelsForDelegateTask(client, Boolean(args.required_model)))].filter(
-      (model) => !args.required_model || model === args.required_model,
-    ),
+    [
+      ...(executorCtx.routingAvailableModels ??
+        (await getAvailableModelsForDelegateTask(client, Boolean(args.required_model)))),
+    ].filter((model) => !args.required_model || model === args.required_model),
   )
 
   const resolved = resolveCategoryConfig(categoryName, {

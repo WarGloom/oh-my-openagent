@@ -14,7 +14,7 @@ export type NamedAgentModelRequest = {
   readonly brief: string
   readonly parentSessionID?: string
   readonly signal?: AbortSignal
-  readonly surface?: "task" | "subagent"
+  readonly surface?: "task" | "subagent" | "codemode"
 }
 
 export function configuredAgentModelChain(override: AgentOverrides[string]): readonly Entry[] {

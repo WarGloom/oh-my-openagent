@@ -23,7 +23,7 @@ export interface ExecutorContext {
   jevParentSessionID?: string
   jevOrchestratorCategory?: string
   trackHintDelivery?: boolean
-  jevSurface?: "task" | "team"
+  jevSurface?: "task" | "team" | "codemode"
   gitMasterConfig?: GitMasterConfig
   sisyphusJuniorModel?: string
   browserProvider?: BrowserAutomationProvider
@@ -35,6 +35,12 @@ export interface ExecutorContext {
   onSyncSessionCreated?: (event: { sessionID: string; parentID: string; title: string }) => Promise<void>
   syncPollTimeoutMs?: number
   taskCleanupDelayMs?: number
+}
+
+/** Resolution can use a location's live, constraint-filtered catalog without a dispatch manager. */
+export type ModelRoutingContext = Omit<ExecutorContext, "manager"> & {
+  readonly manager?: Pick<BackgroundManager, "nativeJobs">
+  readonly routingAvailableModels?: Set<string>
 }
 
 export interface ParentContext {

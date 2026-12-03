@@ -24,7 +24,7 @@ export type JevCategoryInput = {
   readonly orchestratorCategory?: string
   readonly decisionId?: string
   readonly parentSessionId?: string
-  readonly surface?: "task" | "team"
+  readonly surface?: "task" | "team" | "codemode"
   readonly configGeneration?: string
   readonly onFallback?: (reason: string, category: string) => void
   /** Jev's own pick when it differs from an explicit category. The explicit category still runs. */

@@ -28,7 +28,7 @@ const NamedSkipSchema = z
     ...common,
     event: z.literal("named_skip"),
     agent: identifier,
-    surface: z.enum(["task", "subagent"]),
+    surface: z.enum(["task", "subagent", "codemode"]),
     parent_session_id: identifier.nullable(),
     reason: NamedSkipReasonSchema,
   })
@@ -42,7 +42,7 @@ const DecisionSchema = z
     parent_session_id: identifier.nullable(),
     parent_decision_id: z.uuid().nullable(),
     hint_status: z.enum(["not_produced", "produced", "delivered", "missed_budget"]).optional(),
-    surface: z.enum(["task", "team", "ladder", "subagent"]),
+    surface: z.enum(["task", "team", "ladder", "subagent", "codemode"]),
     mode: z.enum(["active", "observe"]),
     orchestrator_category: category,
     chosen_category: category.nullable(),
@@ -229,7 +229,7 @@ export function recordJevRouting(record: JevRoutingRecord): Promise<void> {
 
 export function recordNamedRoutingSkip(input: {
   readonly agent: string
-  readonly surface: "task" | "subagent"
+  readonly surface: "task" | "subagent" | "codemode"
   readonly parentSessionID?: string
   readonly reason: NamedSkipReason
 }): Promise<void> {
