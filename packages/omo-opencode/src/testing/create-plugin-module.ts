@@ -43,6 +43,7 @@ import { createV2Setup, type DualPluginModule } from "../v2"
 import { isV2PluginInput } from "../v2/create-plugin-input"
 import { bindNativeRuntimeFallback } from "../v2/native-runtime-fallback"
 import { bindAgentModelOverrides } from "../v2/native-subagent-model"
+import { bindCodeModeWorkerRouting } from "../v2/codemode-worker-tool"
 import { bindReplyCheck } from "../v2/native-reply-check"
 import { bindModelConfigReload, createModelConfigReload } from "../v2/model-config-reload"
 
@@ -385,6 +386,7 @@ export function createPluginModule(overrides: Partial<PluginModuleDeps> = {}): D
 
     bindNativeRuntimeFallback(pluginHooks, hooks.runtimeFallback)
     bindAgentModelOverrides(pluginHooks, pluginConfig.agents, pluginConfig.jev_routing)
+    if (isV2PluginInput(input)) bindCodeModeWorkerRouting(pluginHooks, { config: pluginConfig, client: input.client })
     bindReplyCheck(pluginHooks, pluginConfig.reply_check)
     bindNativeRework(pluginHooks)
     if (modelConfigReload && pluginHooks.config) bindModelConfigReload(pluginHooks.config, modelConfigReload)

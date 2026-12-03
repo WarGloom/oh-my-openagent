@@ -61,6 +61,7 @@ export type V2ToolInfo = {
   readonly description: string
   /** Standard Schema, Effect Schema or JSON Schema; zod v4 schemas are Standard Schema. */
   readonly input: unknown
+  readonly output?: unknown
   readonly execute: (input: any, context: V2ToolExecuteContext) => Promise<V2ToolResult>
   readonly options?: { readonly codemode?: boolean; readonly permission?: string; readonly namespace?: string }
 }
@@ -637,7 +638,10 @@ export type V2SessionDomain = {
   readonly switchModel: (input: { readonly sessionID: string; readonly model: V2ModelRef }) => Promise<void>
   readonly supportsNativeSubagentAdmission?: true
   readonly hook: {
-    (name: "experimental.subagent.admitted", callback: (event: V2NativeSubagentAdmitted) => Promise<void> | void): Promise<V2Registration>
+    (
+      name: "experimental.subagent.admitted",
+      callback: (event: V2NativeSubagentAdmitted) => Promise<void> | void,
+    ): Promise<V2Registration>
     (name: "prompt", callback: (event: V2PromptHookEvent) => Promise<void> | void): Promise<V2Registration>
     (name: "context", callback: (event: V2ContextHookEvent) => Promise<void> | void): Promise<V2Registration>
     (name: "model.request", callback: (event: V2ModelRequestHookEvent) => Promise<void> | void): Promise<V2Registration>

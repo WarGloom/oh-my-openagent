@@ -9,6 +9,7 @@ import { installNativeSubagentModel } from "./native-subagent-model"
 import { installToolDefinitions } from "./tool-definition-bridge"
 import { registerSessionHandoff } from "./session-handoff"
 import { installReplyCheck } from "./native-reply-check"
+import { registerCodeModeWorkerRouting } from "./codemode-worker-tool"
 
 export type InstallHooksDeps = {
   readonly warn: (message: string) => void
@@ -83,6 +84,8 @@ export async function installHooks(
   }
   const rework = await installNativeRework(context, hooks)
   if (rework) registrations.push(rework)
+  const workerRouting = await registerCodeModeWorkerRouting(context, hooks)
+  if (workerRouting) registrations.push(workerRouting)
   const replyCheck = installReplyCheck(context, hooks, deps.warn)
   if (replyCheck) registrations.push(replyCheck)
 
