@@ -414,24 +414,32 @@ stop_service() {
 }
 
 create_migration_backup() {
-	local root="$evidence/previous/application-state" db=/home/nikita/.local/share/opencode/opencode-local.db blobs=/home/nikita/.local/share/opencode/blobs tmp blob_rows=0 blob_path blob_size
-	(( migration_backup )) || return 0
-	[[ $profile == port && $operation == --detached-worker ]] || fail "Migration backup requires standard detached activation."
-	[[ ! -e "$root" ]] || fail "Migration backup destination already exists."
+	local root="$evidence/previous/application-state" db=$migration_data/opencode-local.db blobs=$migration_data/blobs tmp blob_rows=0 blob_path blob_size checkpoint special
 	tmp="$evidence/previous/.application-state.$stamp.tmp"
 	mkdir -m 0700 "$tmp" || fail "Cannot create migration backup directory."
+	[[ ! -L $db && ! -L $db-wal && ! -e $db-journal && ! -L $db-journal ]] || fail 'Unexpected SQLite paths or rollback journal.'
 	if [[ -e "$db" ]]; then
-		command -v sqlite3 >/dev/null || fail "sqlite3 is required for migration backup."
-		sqlite3 -readonly "$db" ".backup '$tmp/opencode-local.db'" || fail "SQLite backup failed."
+		[[ -f $db ]] || fail 'SQLite database is not a regular file.'
+		cp --reflink=always -- "$db" "$tmp/opencode-local.db" || fail 'SQLite reflink failed.'
+		if [[ -e $db-wal ]]; then
+			[[ -f $db-wal ]] || fail 'SQLite WAL is not a regular file.'
+			cp --reflink=always -- "$db-wal" "$tmp/opencode-local.db-wal" || fail 'SQLite WAL reflink failed.'
+		fi
 		chmod 0600 "$tmp/opencode-local.db"
-		sqlite3 -readonly "$tmp/opencode-local.db" "PRAGMA integrity_check;" | grep -Fxq ok || fail "Migration backup integrity check failed."
+		# Checkpoint only the private clone. A stopped server can still leave committed frames in its WAL.
+		checkpoint=$(timeout 60s sqlite3 -batch -bail "$tmp/opencode-local.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA quick_check;') || fail 'SQLite backup validation failed or timed out.'
+		[[ $checkpoint == $'0|0|0\nok' || $checkpoint == $'0|-1|-1\nok' ]] || fail 'SQLite backup failed checkpoint or quick_check.'
 		printf "database=present\n" >"$tmp/manifest"
 	else
+		[[ ! -e $db-wal ]] || fail 'SQLite WAL exists without its database.'
 		: >"$tmp/database.absent"; chmod 0600 "$tmp/database.absent"
 		printf "database=absent\n" >"$tmp/manifest"
 	fi
+	[[ ! -L $blobs && ( ! -e $blobs || -d $blobs ) ]] || fail 'Blob root is not a real directory.'
 	if [[ -d "$blobs" ]]; then
-		mkdir -m 0700 "$tmp/blobs"; cp -a --reflink=auto "$blobs/." "$tmp/blobs/" || fail "Blob backup failed."
+		special=$(find "$blobs" -mindepth 1 ! -type d ! -type f -print -quit) || fail 'Cannot inspect blob directory.'
+		[[ -z $special ]] || fail 'Blob directory contains a linked or special file.'
+		mkdir -m 0700 "$tmp/blobs"; cp -a --reflink=always "$blobs/." "$tmp/blobs/" || fail "Blob backup failed."
 		( cd "$blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$tmp/source-blobs.sha256"
 		( cd "$tmp/blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$tmp/blobs.sha256"
 		cmp -s "$tmp/source-blobs.sha256" "$tmp/blobs.sha256" || fail "Blob backup differs from source."
@@ -440,8 +448,7 @@ create_migration_backup() {
 			if [[ $blob_rows =~ ^[1-9][0-9]*$ ]]; then
 				sqlite3 -readonly -separator "|" "$tmp/opencode-local.db" "SELECT id,bytes FROM blob_v2;" >"$tmp/referenced-blobs" || fail "Cannot enumerate referenced blobs."
 				while IFS="|" read -r blob_path blob_size; do
-					[[ $blob_path == /* ]] && fail "Blob path is absolute."
-					[[ $blob_path != *..* ]] || fail "Blob path escapes blob root."
+					[[ $blob_path =~ ^[a-zA-Z0-9_-]+$ && $blob_size =~ ^[0-9]+$ ]] || fail 'Invalid blob catalog entry.'
 					[[ -f "$blobs/$blob_path" && -f "$tmp/blobs/$blob_path" ]] || fail "Referenced blob is missing."
 					[[ $(stat -c %s "$tmp/blobs/$blob_path") == "$blob_size" ]] || fail "Referenced blob size mismatch."
 				done <"$tmp/referenced-blobs"
@@ -459,6 +466,52 @@ create_migration_backup() {
 	chmod 0600 "$tmp/manifest"; mv -T "$tmp" "$root" || fail "Cannot publish migration backup."
 }
 
+# Both host builds bind before opening application state. Reserve that bind during the clone,
+# including against a contender that was already exec'd before the executable fence closed.
+reserve_migration_port() {
+	local ready
+	coproc migration_socket {
+		exec /usr/bin/python3 -I -c '
+import socket, sys
+with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", int(sys.argv[1])))
+    listener.listen(1)
+    print("held", flush=True)
+    sys.stdin.buffer.read(1)
+' "${activation_url##*:}" 9>&-
+	}
+	migration_socket_pid=${migration_socket_PID:-}
+	migration_socket_input=${migration_socket[1]:-}
+	[[ -n $migration_socket_input ]] && read -r -t 5 ready <&"${migration_socket[0]}" && [[ $ready == held ]]
+}
+
+release_migration_port() {
+	[[ -n $migration_socket_input ]] || return 0
+	exec {migration_socket_input}>&-
+	migration_socket_input=
+	wait "$migration_socket_pid"
+}
+
+no_migration_contender() {
+	/usr/bin/python3 -I -c '
+import os, sys
+from pathlib import Path
+
+image = os.stat(sys.argv[1])
+for proc in Path("/proc").iterdir():
+    if not proc.name.isdecimal():
+        continue
+    try:
+        if not os.path.samestat(image, (proc / "exe").stat()):
+            continue
+        if (proc / "cmdline").read_bytes().split(bytes(1))[1:3] == [b"serve", b"--service"]:
+            sys.exit(1)
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        continue
+' "$binary"
+}
+
 # Runs only after stop_service, so it starts a stopped service and has nothing to drain.
 restart_service() {
 	if [[ $operation != --detached-worker ]]; then
@@ -466,7 +519,8 @@ restart_service() {
 		return
 	fi
 	local child current attempt
-	child=$(with_snapshot start "$binary") || return 1
+	child=$(with_snapshot start "${1:-$binary}") || return 1
+	replacement_pid=$child
 	for ((attempt = 0; attempt < 200; attempt++)); do
 		current=$(registered_pid 2>/dev/null) || current=
 		if [[ $current == "$child" ]]; then
@@ -476,7 +530,9 @@ restart_service() {
 		kill -0 "$child" 2>/dev/null || break
 		sleep 0.1
 	done
-	kill "$child" 2>/dev/null || true
+	# A migration child might already have opened application state. The failure handler
+	# drains only its verified registration and does not send it an unprotected signal.
+	if (( ! ${migration_backup:-0} )); then kill "$child" 2>/dev/null || true; fi
 	printf '%s\n' 'Replacement service did not register under its new PID.' >&2
 	return 1
 }
@@ -496,21 +552,28 @@ printf '\n- Install checkpoint: OMO commit `%s`, host commit `%s`, host SHA-256 
 activation=0
 started_replacement=0
 host_swapped=0
+migration_fenced=0
+migration_socket_input=
+replacement_pid=
 moved=()
 rollback() {
 	result=$?
 	trap - EXIT INT TERM
+	if (( activation && ${migration_backup:-0} && started_replacement )); then
+		if [[ -n $replacement_pid && $(registered_pid 2>/dev/null) == "$replacement_pid" ]]; then
+			lab service stop --drain "$drain_seconds" >>"$evidence/rollback.log" 2>&1 ||
+				printf 'Could not drain the migration candidate; do not stop it without a drain.\n' >&2
+		fi
+		printf 'Migration may have run; do not enable the old host or restore data without reviewing writes. Pair: %s; candidate: %s\n' "$evidence/previous/application-state" "$migration_host" | tee -a "$evidence/failure.log" >&2
+		exit "$result"
+	fi
 	if ((activation)); then
 		set +e
 		printf 'Restoring previous %s artifacts and service.\n' "$profile"
 		# The replacement failed verification, so the old build comes back even when its steps cannot finish in time.
-		if ! stop_service >>"$evidence/rollback.log" 2>&1; then
+		if (( ! ${migration_backup:-0} )) && ! stop_service >>"$evidence/rollback.log" 2>&1; then
 			printf 'The replacement %s service was not drained; stopping it without a drain.\n' "$profile" >>"$evidence/rollback.log"
 			lab service stop >>"$evidence/rollback.log" 2>&1
-		fi
-		if ((migration_backup && started_replacement)); then
-			printf 'Activation failed after replacement start; old service not started; operator must verify/restore pair: %s\n' "$evidence" | tee -a "$evidence/failure.log" >&2
-			exit "$result"
 		fi
 		restored=1
 		for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
@@ -527,17 +590,59 @@ rollback() {
 		if ((host_swapped)); then
 			cp -p "$evidence/previous/host-opencode" "$binary.rollback.$stamp" && mv -T "$binary.rollback.$stamp" "$binary" || restored=0
 		fi
-		if ((restored)); then
+		if (( ${migration_backup:-0} )); then
+			release_migration_port >>"$evidence/rollback.log" 2>&1
+			if ((restored)); then
+				local current
+				current=$(registered_pid 2>/dev/null) || current=
+				if [[ -n $current ]] && kill -0 "$current" 2>/dev/null; then
+					# No candidate was started. Do not stop a contender that won the port on abort.
+					chmod --reference="$rollback_host" "$binary"
+					restored=0
+				else
+					restart_service "$rollback_host" >>"$evidence/rollback.log" 2>&1 &&
+						mv -T "$rollback_host" "$binary" || restored=0
+				fi
+			fi
+		elif ((restored)); then
 			restart_service >>"$evidence/rollback.log" 2>&1 || restored=0
 		fi
 		if [[ $operation == --detached-worker ]]; then cat "$evidence/rollback.log"; fi
 		printf 'Activation failed; exit=%s; restored=%s. Backups and candidates: %s\n' "$result" "$restored" "$evidence" | tee -a "$evidence/failure.log" >&2
+	elif (( ${migration_fenced:-0} )); then
+		# Drain failed before the incumbent exited. Reopen the same image; do not touch the service.
+		chmod --reference="$rollback_host" "$binary" || printf 'Could not restore the old executable mode.\n' >&2
 	fi
 	exit "$result"
 }
 trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if ((migration_backup)); then
+	migration_data=/home/nikita/.local/share/opencode
+	migration_host=$binary.staged.$stamp
+	rollback_host=$binary.rollback.$stamp
+	command -v sqlite3 >/dev/null || fail 'sqlite3 is required for migration backup.'
+	[[ ! -e $evidence/previous/application-state && ! -L $evidence/previous/application-state ]] || fail 'Migration backup destination already exists.'
+	[[ -f $binary && ! -L $binary && -x $binary ]] || fail 'Migration requires the canonical executable to be open for normal use.'
+	[[ ! -e $migration_host && ! -L $migration_host && ! -e $rollback_host && ! -L $rollback_host ]] || fail 'Migration host staging path already exists.'
+	for entry in "${service_env[@]}"; do
+		case $entry in OPENCODE_DB=*|OPENCODE_DISABLE_CHANNEL_DB=1|OPENCODE_DISABLE_CHANNEL_DB=true) fail 'Migration requires the standard channel database.' ;; esac
+	done
+	if [[ -e $lab_config/service-local.json ]]; then
+		jq -e '((.env // {}) | (has("OPENCODE_DB") or has("OPENCODE_DISABLE_CHANNEL_DB")) | not)' "$lab_config/service-local.json" >/dev/null ||
+			fail 'Saved service configuration must use the standard channel database.'
+	fi
+	cp -p --reflink=always "$evidence/candidate/host-opencode" "$migration_host"
+	cp -p --reflink=always "$evidence/previous/host-opencode" "$rollback_host"
+	[[ $(registered_pid) == "$4" && $(digest "/proc/$4/exe") == "$installed_host_hash" ]] || fail 'Incumbent changed before the migration fence.'
+	# Reconnecting TUIs exec the canonical image, not their old in-memory code. The incumbent
+	# keeps its mapped image. Use only the verified private paths until the election is complete.
+	migration_fenced=1
+	chmod a-x "$binary"
+	migration_cli=$rollback_host
+	lab() { with_snapshot launcher "$migration_cli" "$@"; }
+fi
 printf 'Draining and stopping %s service (up to %ss), then installing verified artifacts.\n' "$profile" "$drain_seconds"
 old_pid=$(registered_pid 2>/dev/null) || old_pid=
 if ! stop_service >"$evidence/stop.log" 2>&1; then
@@ -550,10 +655,16 @@ The $profile service was not stopped and nothing was changed. If it predates dra
 Stopping the $profile service failed after it exited; restarting it."
 fi
 activation=1
-create_migration_backup
+if ((migration_backup)); then
+	if [[ $old_pid != "$4" ]] || kill -0 "$old_pid" 2>/dev/null; then
+		fail 'The verified incumbent has not stopped.'
+	fi
+	reserve_migration_port || fail 'Cannot reserve the service port; another contender may already own it.'
+	create_migration_backup
+fi
 identity
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
-if [[ $installed_host_hash != "$host_hash" ]]; then
+if (( ! migration_backup )) && [[ $installed_host_hash != "$host_hash" ]]; then
 	[[ ! -e $binary.staged.$stamp && ! -L $binary.staged.$stamp ]] || fail 'Host staging path already exists.'
 	cp -p "$evidence/candidate/host-opencode" "$binary.staged.$stamp"
 	host_swapped=1
@@ -567,8 +678,19 @@ for path in "${paths[@]}"; do
 done
 
 printf 'Starting replacement service; evidence: %s\n' "$evidence"
+if ((migration_backup)); then
+	no_migration_contender || fail 'An already-executed incumbent contender is still waiting to bind; retry activation.'
+	release_migration_port || fail 'Lost the managed-service reservation during backup.'
+	migration_cli=$migration_host
+fi
 started_replacement=1
-if [[ $operation == --detached-worker ]]; then
+if ((migration_backup)); then
+	if ! restart_service "$migration_host" >"$evidence/restart.log" 2>&1; then
+		cat "$evidence/restart.log"
+		fail 'Migration candidate did not take ownership.'
+	fi
+	cat "$evidence/restart.log"
+elif [[ $operation == --detached-worker ]]; then
 	restart_service 2>&1 | tee "$evidence/restart.log"
 else
 	restart_service >"$evidence/restart.log" 2>&1
@@ -578,6 +700,9 @@ running_matches() {
 	[[ $(digest "/proc/$pid/exe") == "$host_hash" ]]
 }
 running_matches || fail 'Running V2 executable does not match the installed host.'
+if ((migration_backup)); then
+	[[ $pid == "$replacement_pid" && $(readlink "/proc/$pid/exe") == "$migration_host" ]] || fail 'Migration candidate lost ownership.'
+fi
 identity
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
 (
@@ -644,5 +769,10 @@ try {
 ' 2>&1 | tee "$evidence/activation-check.log" || fail 'OMO plugin activation was not verified.'
 unset password
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
+if ((migration_backup)); then
+	[[ $(registered_pid) == "$replacement_pid" ]] || fail 'Migration candidate lost ownership before publication.'
+	mv -T "$migration_host" "$binary"
+fi
 activation=0
+migration_fenced=0
 printf 'Installed OMO %s using host %s; receipt and rollback: %s\n' "$omo_oid" "$host_oid" "$evidence"
