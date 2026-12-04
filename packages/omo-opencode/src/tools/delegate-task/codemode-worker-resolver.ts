@@ -27,7 +27,7 @@ export const CodeModeWorkerInput = z.strictObject({
 export const CodeModeWorkerOutput = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("resolved"),
-    options: z.strictObject({ agent: z.string(), model: Model, effort: Effort.optional() }),
+    options: z.strictObject({ agent: z.string(), model: Model }),
     category: z.string().optional(),
     prompt_append: z.string().optional(),
     reason: z.string().optional(),
@@ -184,8 +184,7 @@ export async function resolveCodeModeWorker(
     status: "resolved",
     options: {
       agent: registered.id,
-      model: input.model ?? (variant === undefined || input.effort !== undefined ? modelID : `${modelID}#${variant}`),
-      ...(input.effort === undefined ? {} : { effort: input.effort }),
+      model: variant === undefined ? modelID : `${modelID}#${variant}`,
     },
     ...(category === undefined ? {} : { category }),
     ...(promptAppend ? { prompt_append: promptAppend } : {}),

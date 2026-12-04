@@ -88,7 +88,7 @@ test("opt-out keeps effort-only auto routing separate from an explicit general a
   const { resolve } = await fixture()
   expect(await resolve({ model_routing: false, effort: "low" })).toMatchObject({
     status: "resolved",
-    options: { agent: "sisyphus-junior", model: "fixture/category", effort: "low" },
+    options: { agent: "sisyphus-junior", model: "fixture/category#low" },
   })
   expect(await resolve({ agent: "general", model_routing: false })).toEqual({
     status: "resolved",
@@ -100,8 +100,24 @@ test("returns literal explicit model, agent and effort without consulting the ro
   using router = spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }))
   const { resolve } = await fixture()
   const pins = { agent: "general", model: "fixture/pinned#high", effort: "high" }
-  expect(await resolve(pins)).toEqual({ status: "resolved", options: pins })
+  expect(await resolve(pins)).toEqual({ status: "resolved", options: { agent: "general", model: "fixture/pinned#high" } })
   expect(router).not.toHaveBeenCalled()
+})
+
+test("encodes an effort pin in the model option without a separate host effort", async () => {
+  const { resolve } = await fixture()
+  expect(await resolve({ model: "fixture/pinned", effort: "low" })).toEqual({
+    status: "resolved",
+    options: { agent: "general", model: "fixture/pinned#low" },
+  })
+})
+
+test("preserves a model-only pin without inventing a variant", async () => {
+  const { resolve } = await fixture()
+  expect(await resolve({ model: "fixture/pinned" })).toEqual({
+    status: "resolved",
+    options: { agent: "general", model: "fixture/pinned" },
+  })
 })
 
 test.each([
