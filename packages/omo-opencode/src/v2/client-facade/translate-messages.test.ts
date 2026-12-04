@@ -238,7 +238,7 @@ describe("translateMessages", () => {
         user("msg_1", "a"),
         { type: "idle", id: "msg_2", time: { created: 2 } },
         { type: "shell", id: "msg_3", time: { created: 3 } },
-        { type: "location-switched", id: "msg_4", time: { created: 4 } },
+        { type: "location-switched", id: "msg_4", time: { created: 4 }, location: { directory: "/moved" } },
       ]
 
       // when / then

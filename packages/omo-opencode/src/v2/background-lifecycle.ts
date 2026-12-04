@@ -255,13 +255,45 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
   }
 
   async findRetainedTask(sessionID: string, parentSessionID: string): Promise<BackgroundTask | undefined> {
+    const local = await this.findInLocation(this.prefix, sessionID, parentSessionID)
+    if (local || !this.context.message) return local
+    const child = await this.context.session.get({ sessionID })
+    if (!child || child.id !== sessionID || child.parentID !== parentSessionID) return undefined
+    const directories = new Set<string>()
+    const query = { sessionID, type: "location-switched" as const, limit: 200 }
+    let page = await this.context.message.list({ ...query, order: "asc" })
+    let last: string | undefined
+    while (page.data.length) {
+      for (const move of page.data) {
+        if (move.type !== "location-switched") continue
+        const from = move.previous?.location.directory
+        if (last !== undefined && from !== last) throw new Error("Retained-session recovery denied: inconsistent move history")
+        if (from) directories.add(from)
+        last = move.location.directory
+      }
+      if (!page.cursor.next) break
+      page = await this.context.message.list({ ...query, cursor: page.cursor.next })
+    }
+    if (last !== this.context.location.directory) return undefined
+    directories.delete(last)
+    let found: BackgroundTask | undefined
+    for (const directory of directories) {
+      const candidate = await this.findInLocation(`background-task/${encodeURIComponent(directory)}/`, sessionID, parentSessionID)
+      if (!candidate) continue
+      if (found) throw new Error("Retained-session recovery denied: ambiguous task ownership across locations")
+      found = candidate
+    }
+    return found
+  }
+
+  private async findInLocation(prefix: string, sessionID: string, parentSessionID: string): Promise<BackgroundTask | undefined> {
     let after: string | undefined
     do {
-      const page = await this.storage.scan({ prefix: this.prefix, ...(after ? { after } : {}) })
+      const page = await this.storage.scan({ prefix, ...(after ? { after } : {}) })
       for (const entry of page.entries) {
         const task = backgroundTaskRecord.parse(entry.value)
         if (task.sessionId !== sessionID) continue
-        if (task.parentSessionId !== parentSessionID || entry.key !== `${this.prefix}${task.id}`) {
+        if (task.parentSessionId !== parentSessionID || entry.key !== `${prefix}${task.id}`) {
           throw new Error("Retained-session recovery denied: task ownership or storage identity mismatch")
         }
         return task

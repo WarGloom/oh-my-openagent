@@ -13,6 +13,47 @@ import { releaseAllPromptAsyncReservationsForTesting } from "../shared/prompt-as
 afterEach(cleanupNativeFixtures)
 
 describe("native task entrypoint retained continuation", () => {
+  it("recovers a cold child from the authenticated former location", async () => {
+    const f = await completedFixture()
+    const storage = f.context.storage
+    if (!storage) throw new Error("native fixture storage missing")
+    const oldDirectory = `${f.context.location.directory}/former-worktree`
+    const currentKey = `background-task/${encodeURIComponent(f.context.location.directory)}/${f.task.id}`
+    const oldKey = `background-task/${encodeURIComponent(oldDirectory)}/${f.task.id}`
+    const record = await storage.get(currentKey)
+    if (!record) throw new Error("native fixture task record missing")
+    await storage.remove(currentKey)
+    await storage.set(oldKey, record)
+    f.fake
+      .sessionHistory(f.sessionID)
+      .push({
+        id: "msg_location_switch",
+        type: "location-switched",
+        previous: { location: { directory: oldDirectory } },
+        location: { directory: f.context.location.directory },
+        time: { created: 1948 },
+      })
+    await f.manager.shutdown()
+    clearBackgroundTaskRegistryForTesting()
+    const manager = new BackgroundManager({
+      pluginContext: f.input,
+      nativeJobs: f.createJobs(),
+      preserveSessionsOnShutdown: true,
+    })
+    cleanups.push(() => manager.shutdown())
+    await manager.restoreNativeJobs()
+    const started = f.nextStart()
+    await f.execute(manager)
+    await started
+    const admissionID = [...f.rows.values()].at(-1)?.admissionID ?? ""
+    f.finish(admissionID)
+    const continued = await manager.waitForNativeTask(
+      f.task.id,
+      new AbortController().signal,
+    )
+    expect(continued.id).toBe(f.task.id)
+    expect(continued.sessionId).toBe(f.sessionID)
+  })
   it.each([
     "archive",
     "durable",

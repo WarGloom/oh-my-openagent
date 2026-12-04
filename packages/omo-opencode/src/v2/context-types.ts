@@ -482,7 +482,12 @@ export type V2SessionMessage =
       readonly outcome?: "succeeded" | "failed" | "interrupted"
       readonly error?: V2StructuredError
     })
-  | (V2MessageBase & { readonly type: "shell" | "location-switched" })
+  | (V2MessageBase & { readonly type: "shell" })
+  | (V2MessageBase & {
+      readonly type: "location-switched"
+      readonly location: Pick<V2Location, "directory" | "workspaceID">
+      readonly previous?: { readonly location: Pick<V2Location, "directory" | "workspaceID"> } | null
+    })
 
 export type V2SessionRequestKind = "primary" | "compaction" | "title" | "generate"
 
