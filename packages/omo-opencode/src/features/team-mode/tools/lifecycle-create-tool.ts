@@ -42,7 +42,7 @@ const TeamCreateInlineMemberToolSchema = tool.schema.object({
   prompt: tool.schema
     .string()
     .optional()
-    .describe("Task prompt for this member. Category members need a concrete work prompt."),
+    .describe("Task prompt for this member. Category members need a concrete work prompt. If a downstream member is already assigned, name that recipient in the prompt."),
   systemPrompt: tool.schema.string().optional().describe("Legacy alias for prompt; normalized before team creation."),
   loadSkills: tool.schema.array(tool.schema.string()).optional().describe("Optional skills to load for this member."),
   role: tool.schema

@@ -18,7 +18,7 @@ import type { RuntimeState } from "@oh-my-opencode/team-core/types"
 
 const MESSAGE_TOOL_KINDS = ["message", "announcement"] as const
 const LEAD_ACTION_DESCRIPTION =
-  "Required when sending to the lead. True for a decision, blocker, or final result. False for FYI progress, receipts, status, or acknowledgements. Ignored for other recipients."
+  "Required when sending to the lead. Set true only when the lead must act now; name the decision or next action. Send an assigned handoff directly to its owner. Use false for information the lead can read later. Ignored for other recipients."
 
 export const TEAM_SEND_MESSAGE_CORRELATION_ID_DESCRIPTION =
   "Optional UUID correlation ID for linking to an existing team message thread. Omit this field unless you are copying an existing UUID; do not invent slugs or task IDs."
@@ -58,7 +58,7 @@ export function createTeamSendMessageTool(
 ): ToolDefinition {
   return tool({
     description:
-      "Send an async team message. In OpenCode V2, storedTo lists recipients with inbox copies, and admittedTo lists recipients whose session host accepted the message. FYI messages to the lead wait for the next turn or the configured wake deadline.",
+      "Send an async team message. In OpenCode V2, storedTo lists recipients with inbox copies, and admittedTo lists recipients whose session host accepted the message. Lead FYIs are queued for the next turn without waking the lead.",
     args: {
       teamRunId: tool.schema.string().describe("Team run ID"),
       to: tool.schema.string().describe("Recipient member name, or * for lead-only broadcast."),

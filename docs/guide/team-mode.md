@@ -16,6 +16,12 @@ OFF by default. Enable via JSONC config.
 
 Do not use team mode for independent one-off searches, read-only audits, or fact gathering where workers do not need shared state or peer messaging. Use parallel background `task(..., run_in_background=true, load_skills=[])` subagents for that. Team mode is for coordinated work with shared tasks, mailbox state, lifecycle closure, worktrees, or tmux visibility.
 
+## Routing team results
+
+When assigning work, name the downstream member in the task brief if the recipient is known. Send the result once to that member. A developer reports what is ready; a reviewer reports the verdict. Do not relay a second copy of the same verdict.
+
+Wake the lead with `needsLeadAction: true` when only the lead can decide, assign an owner, integrate a ready result, or close the team. Name the action. If another member already owns the remaining check, keep the lead's FYI passive (`needsLeadAction: false`). OpenCode V2 queues it for the lead's next turn without a timer. Existing `lead_fyi_wake_delay_seconds` settings are accepted but ignored.
+
 ## Enable
 
 Add to the `[opencode]` block of `~/.omo/omo.jsonc` (user) or `.omo/omo.jsonc` (project):

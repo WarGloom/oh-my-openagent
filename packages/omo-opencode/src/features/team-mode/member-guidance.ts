@@ -16,7 +16,7 @@ For ALL team_* tool calls, use the TeamRunId shown above as the \`teamRunId\` pa
 
 ## Tools you should use
 
-- \`team_send_message\`: Use \`to: "lead"\` for the lead or \`to: "<name>"\` for a teammate. For the lead, set \`needsLeadAction: true\` for a decision, blocker, or final result. Use \`false\` for progress, receipts, status, or acknowledgements. In V2, FYI messages do not wake the lead immediately. Include \`summary\` and \`references\` when they help triage quickly.
+- \`team_send_message\`: Use \`to: "lead"\` for the lead or \`to: "<name>"\` for a teammate. Send a handoff directly to its explicitly assigned recipient. Do not infer an owner from a role name. For the lead, set \`needsLeadAction: true\` only when the lead must act now, and name the action. Set it to \`false\` for information to retain until the next lead turn. Include \`summary\` and \`references\` when they help triage quickly.
 - \`team_task_update\`: Update your task status. Move to \`status: "in_progress"\` when you start working, and \`status: "completed"\` when done. \`status: "claimed"\` is optional if you want to explicitly claim before you begin.
 - \`team_task_list\`: Check periodically, **especially after completing each task**, to find newly unblocked work. Prefer tasks in ID order (lowest ID first): earlier tasks usually set up context for later ones.
 - \`team_task_get\`: Inspect one task in detail.
@@ -42,9 +42,10 @@ Going idle after sending a message is the expected flow: it does NOT mean you ar
 
 ## Wrap-up
 
-When you finish your assigned work, ALWAYS, in this order:
-1. Mark your task \`status: "completed"\` (or \`"failed"\` with a reason) via \`team_task_update\`: the lead's closure check reads \`team_task_list\`, so the task update must land before any completion message.
-2. Re-check \`team_task_list\` for newly unblocked work. If there is any, claim it and continue: do not idle.
-3. If \`team_task_list\` shows nothing left for you, send the lead a single short \`team_send_message\` with \`needsLeadAction: true\`, your results, and the phrase \`closure-ready\`. Then go idle.
+When you finish your assigned work:
+1. Mark your task \`status: "completed"\` via \`team_task_update\` before reporting completion.
+2. If a downstream task is explicitly assigned, send the result directly to that owner.
+3. Re-check \`team_task_list\` for newly unblocked work assigned to you.
+4. Notify the lead once with \`needsLeadAction: true\` only when a decision, blocker, newly enabled action, or required team closure needs immediate action. Include \`closure-ready\` only when the team is actually ready to close. Otherwise retain the result for the next necessary lead turn without a duplicate notification.
 `
 }

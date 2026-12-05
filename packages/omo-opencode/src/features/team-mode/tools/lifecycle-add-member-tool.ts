@@ -33,7 +33,7 @@ const TeamAddMemberInlineMemberToolSchema = tool.schema.object({
   prompt: tool.schema
     .string()
     .optional()
-    .describe("Task prompt for this member. Category members need a concrete work prompt."),
+    .describe("Task prompt for this member. Category members need a concrete work prompt. If a downstream member is already assigned, name that recipient in the prompt."),
   systemPrompt: tool.schema
     .string()
     .optional()
