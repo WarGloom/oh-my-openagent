@@ -1,33 +1,12 @@
 import type { V2MailboxAdmission } from "@oh-my-opencode/team-core/team-mailbox/v2-delivery"
 import type { BackgroundManager } from "../features/background-agent/manager"
-import { log } from "../shared/logger"
-import type { V2PluginContext, V2SyntheticInput } from "./context-types"
+import type { V2PluginContext } from "./context-types"
 import { nativeSubagentAdmissionID } from "./native-subagent-jobs"
 
 const managers = new Map<string, { readonly context: V2PluginContext; readonly manager: BackgroundManager }>()
-const deferredWakes = new WeakMap<V2PluginContext, Map<string, V2SyntheticInput>>()
 
 function locationKey(projectID: string, directory: string): string {
   return JSON.stringify([projectID, directory])
-}
-
-function scheduleLeadWake(context: V2PluginContext, message: V2SyntheticInput, delayMs: number): void {
-  const pending = deferredWakes.get(context) ?? new Map<string, V2SyntheticInput>()
-  deferredWakes.set(context, pending)
-  const { sessionID } = message
-  const alreadyScheduled = pending.has(sessionID)
-  pending.set(sessionID, message)
-  if (alreadyScheduled) return
-
-  setTimeout(() => {
-    const latest = pending.get(sessionID)
-    pending.delete(sessionID)
-    if (!latest) return
-    // Earlier steers are ahead of this one in the host inbox. The host wakes only if this ID is still pending.
-    void context.session.synthetic({ ...latest, resume: true }).catch((error: unknown) => {
-      log("[v2] deferred team lead wake failed", { sessionID, error: error instanceof Error ? error.message : String(error) })
-    })
-  }, delayMs).unref()
 }
 
 export function bindNativeTeamJobs(context: V2PluginContext, manager: BackgroundManager): void {
@@ -46,10 +25,8 @@ export async function admitNativeTeamMessage(
 ): Promise<void | false> {
   const child = await context.session.get({ sessionID: message.sessionID })
   if (!child.parentID) {
-    const { sessionID, id, text, wakeAfterMs = 0 } = message
-    const input = { sessionID, id, text, delivery: "steer" } as const
-    await context.session.synthetic({ ...input, resume: wakeAfterMs === 0 })
-    if (wakeAfterMs > 0) scheduleLeadWake(context, input, wakeAfterMs)
+    const { sessionID, id, text, resume = true } = message
+    await context.session.synthetic({ sessionID, id, text, delivery: "steer", resume })
     return
   }
   const parent = await context.session.get({ sessionID: child.parentID })

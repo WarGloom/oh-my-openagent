@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { DEFAULT_LEAD_FYI_WAKE_DELAY_SECONDS, type TeamModeConfig } from "../config"
+import type { TeamModeConfig } from "../config"
 import { log } from "../logger"
 import { transitionRuntimeStateAsync } from "../team-state-store/store"
 import { ackMessages } from "./ack"
@@ -12,7 +12,7 @@ export type V2MailboxAdmission = {
   readonly sessionID: string
   readonly id: string
   readonly text: string
-  readonly wakeAfterMs?: number
+  readonly resume?: boolean
 }
 
 export type V2MailboxDelivery = { readonly admitted: readonly string[]; readonly deferred: boolean }
@@ -58,15 +58,13 @@ export async function deliverMailboxV2(input: DeliveryInput): Promise<V2MailboxD
               const digest = createHash("sha256")
                 .update(JSON.stringify([input.sessionID, message.messageId]))
                 .digest("hex")
-              const deferWake = member.agentType === "leader" && message.needsLeadAction === false &&
+              const passive = member.agentType === "leader" && message.needsLeadAction === false &&
                 (message.kind === "message" || message.kind === "announcement")
               const outcome = await input.admit({
                 sessionID: input.sessionID,
                 id: `msg_${digest}`,
                 text: buildEnvelope(message),
-                ...(deferWake ? {
-                  wakeAfterMs: (input.config.lead_fyi_wake_delay_seconds ?? DEFAULT_LEAD_FYI_WAKE_DELAY_SECONDS) * 1_000,
-                } : {}),
+                ...(passive ? { resume: false } : {}),
               })
               if (outcome === false) {
                 deferred = true
