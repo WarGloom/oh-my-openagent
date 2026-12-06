@@ -137,13 +137,13 @@ test("snapshot scopes direct children and team membership and excludes private o
   }
 })
 
-test("task failure reasons are terminal-clean, secret-redacted and bounded before RPC serialization", async () => {
+test("task failure reasons and descriptions are terminal-clean and bounded before RPC serialization", async () => {
   const task: BackgroundTask = {
     id: "failed",
     parentSessionId: "lead",
     parentMessageId: "m",
     agent: "explore",
-    description: "inspect",
+    description: `inspect\n${"brief line\u009b\n".repeat(2_000)}`,
     prompt: "private",
     status: "error",
     model: { providerID: "mock", modelID: "failure", variant: "high" },
@@ -166,6 +166,10 @@ test("task failure reasons are terminal-clean, secret-redacted and bounded befor
   expect(error).not.toContain("secret-value")
   expect(error).not.toMatch(/[\x00-\x1f\x7f-\x9f]/)
   expect(error?.length).toBeLessThanOrEqual(300)
+  const description = snapshot.tasks.rows[0]?.description
+  expect(description?.startsWith("inspect brief line")).toBe(true)
+  expect(description).not.toMatch(/[\x00-\x1f\x7f-\x9f]/)
+  expect(description?.length).toBeLessThanOrEqual(300)
 })
 
 test("serialized task rows hide retry for command provenance without exposing the invocation", async () => {

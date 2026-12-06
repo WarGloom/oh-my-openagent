@@ -74,11 +74,21 @@ test("scoped native activity follows selected root and child agents and clears o
                 id: "finished",
                 parentSessionId: "lead",
                 parentMessageId: "msg",
-                sessionId: "missing",
+                sessionId: "finished-child",
                 agent: "old-agent",
                 description: "finished work",
                 prompt: "private",
                 status: "completed",
+              },
+              {
+                id: "gone",
+                parentSessionId: "lead",
+                parentMessageId: "msg",
+                sessionId: "missing",
+                agent: "old-agent",
+                description: "session deleted while running",
+                prompt: "private",
+                status: "running",
               },
             ]
           : [],
@@ -101,6 +111,7 @@ test("scoped native activity follows selected root and child agents and clears o
     ])
     expect(lookedUp).not.toContain("outside")
     expect(lookedUp).toContain("missing")
+    expect(lookedUp).not.toContain("finished-child")
     const switched = stream.next()
     selected.set("lead", "Prometheus")
     fake.emit({ type: "session.agent.selected", data: { sessionID: "lead", agent: "Prometheus" } })

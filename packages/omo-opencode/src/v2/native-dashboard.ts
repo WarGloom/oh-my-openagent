@@ -67,7 +67,10 @@ export async function registerNativeDashboard(context: V2PluginContext, owners?:
       return null
     }
     const activity = await projectDashboardActivity(context, current, [
-      ...snapshot.tasks.rows.flatMap((task) => (task.sessionId === undefined ? [] : [task.sessionId])),
+      // Only live tasks can have a busy session; finished rows would cost one host lookup each per call.
+      ...snapshot.tasks.rows.flatMap((task) =>
+        task.sessionId !== undefined && (task.status === "running" || task.status === "pending") ? [task.sessionId] : [],
+      ),
       ...teamSessions,
     ])
     if (disposed || !interest.has(sessionID)) return null

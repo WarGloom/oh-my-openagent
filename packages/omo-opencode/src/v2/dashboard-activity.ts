@@ -8,14 +8,17 @@ export async function projectDashboardActivity(
   relatedSessionIDs: readonly string[],
 ): Promise<DashboardSnapshot["activity"]> {
   const ids = new Set(relatedSessionIDs.filter((id) => id !== session.id))
-  const sessions = [session]
-  for (const sessionID of ids) {
-    try {
-      sessions.push(await context.session.get({ sessionID }))
-    } catch (error) {
-      if (!(error instanceof Error)) throw error
-    }
-  }
+  const related = await Promise.all(
+    [...ids].map(async (sessionID) => {
+      try {
+        return await context.session.get({ sessionID })
+      } catch (error) {
+        if (!(error instanceof Error)) throw error
+        return undefined
+      }
+    }),
+  )
+  const sessions = [session, ...related.filter((info): info is V2SessionInfo => info !== undefined)]
   const loop = readActiveLoop(context.location.directory)
   return {
     agents: sessions

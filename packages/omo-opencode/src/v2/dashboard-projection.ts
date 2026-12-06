@@ -8,6 +8,9 @@ import type { DashboardSnapshot } from "./dashboard-channel"
 import { sanitizeParentVisibleError } from "../features/background-agent/parent-visible-error-sanitizer"
 import { dashboardLabel } from "./dashboard-label"
 
+// Rows render as one line in the sidebar and a short wrap in the full view; whole delegation briefs made snapshots ~200 KB.
+const ROW_TEXT_LIMIT = 300
+
 export type DashboardOwners = {
   readonly backgroundManager: Pick<BackgroundManager, "getTasksByParentSession" | "onVisibleChange"> &
     Partial<Pick<BackgroundManager, "cancelTask" | "launch">>
@@ -44,11 +47,11 @@ export async function projectDashboard(
     rows: (owners?.backgroundManager.getTasksByParentSession(sessionID) ?? []).map((task) => ({
       id: task.id,
       agent: task.agent,
-      description: task.description,
+      description: dashboardLabel(task.description).slice(0, ROW_TEXT_LIMIT),
       status: task.status,
       ...(task.error === undefined
         ? {}
-        : { error: dashboardLabel(sanitizeParentVisibleError(task.error)).slice(0, 300) }),
+        : { error: dashboardLabel(sanitizeParentVisibleError(task.error)).slice(0, ROW_TEXT_LIMIT) }),
       ...(task.model === undefined
         ? {}
         : {
