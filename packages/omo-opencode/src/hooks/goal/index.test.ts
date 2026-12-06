@@ -20,9 +20,7 @@ function makePluginInput(
           return { data: {} }
         },
         promptAsync,
-        messages: {
-          create: async () => ({ id: "msg-1" }),
-        },
+        messages: async () => ({ data: [] }),
       },
     },
   } as unknown as PluginInput

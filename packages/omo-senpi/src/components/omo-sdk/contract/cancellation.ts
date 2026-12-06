@@ -16,13 +16,25 @@ type WaitingCallKey = {
 export const ROOT_RACED_CALLS = ["account.devices"] as const
 
 const HONOURED = new Set<string>([
+  "deviceService.endpoints",
+  "deviceService.unregisterEndpoint",
   ...ROOT_RACED_CALLS,
   "threads.resolve",
+  "threads.list",
+  "threads.read",
+  "threads.interrupt",
+  "threads.close",
+  "threads.rename",
+  "threads.setModel",
+  "threads.setReasoning",
+  "threads.archive",
+  "threads.handoff",
   "threads.entries",
   "threads.get",
   "threads.wait",
-  "threads.sendAndFollow",
   "threads.resume",
+  "threads.extensions.sessionOps",
+  "threads.extensions.sessionCall",
   "devices.enroll",
   "devices.rename",
   "devices.resolve",
@@ -37,6 +49,8 @@ const HONOURED = new Set<string>([
   "deviceService.wake",
   "deviceService.setWake",
   "deviceService.bootstrap",
+  "deviceService.topics.send",
+  "deviceService.topics.subscribe",
   "sync.status",
   "sync.disable",
   "sync.approve",
@@ -47,6 +61,10 @@ const HONOURED = new Set<string>([
   "sync.recover",
   "sync.enable",
   "sync.retirePin",
+  "install.setup.detect",
+  "install.setup.plan",
+  "install.setup.apply",
+  "install.update",
 ])
 
 export type Cancellation = "honoured" | "gap"

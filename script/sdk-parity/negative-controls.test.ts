@@ -197,13 +197,13 @@ describe("negative controls: tools and schemas (7.6)", () => {
   })
 
   test("#given a branch chosen by a present field (review M4) #then the SDK input must require it", async () => {
-    const receipt = row("threads.receipt")
+    const receipt = row("threads.read")
     const relaxed = {
       ...receipt,
-      input: { ...receipt.input, required: receipt.input.required.filter((field) => field !== "delivery_id") },
+      input: { ...receipt.input, formRequired: receipt.input.formRequired?.filter((field) => field !== "delivery_id") },
     }
     expect(toolProblems(await discoverOmoTools(), replaced(relaxed))).toContainEqual(
-      expect.stringContaining("(receipt -> threads.receipt) field delivery_id: required in the tool"),
+      expect.stringContaining("(receipt -> threads.read) field delivery_id: required in the tool"),
     )
   })
 
@@ -256,11 +256,11 @@ describe("negative controls: descriptors and the published table (7.6)", () => {
     const edited = files.map((file) => ({
       ...file,
       rows: file.rows.map((candidate) =>
-        candidate.id === "threads.archive" ? { ...candidate, today: "yes" as const } : candidate,
+        candidate.id === "threads.archive" ? { ...candidate, today: "no" as const } : candidate,
       ),
     }))
     expect(cellProblems(template, edited)).toContainEqual(
-      expect.stringContaining('threads.archive is "yes" today, the cell says "no"'),
+      expect.stringContaining('threads.archive is "no" today, the cell says "yes"'),
     )
   })
 })

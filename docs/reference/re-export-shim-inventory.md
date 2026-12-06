@@ -10,7 +10,7 @@ Generated command:
 git ls-files packages/omo-opencode/src packages/omo-codex/src | grep '\.ts$' | sort | xargs awk 'FNR==1 && /^export (\*|\{).*from ["'"'"']@oh-my-opencode\// { print FILENAME }'
 ```
 
-Snapshot date: 2026-12-01. Total shim exports found: 231.
+Snapshot date: 2026-12-06. Total shim exports found: 230.
 
 ## Aggregate By Target Package
 
@@ -27,7 +27,7 @@ Snapshot date: 2026-12-01. Total shim exports found: 231.
 | `@oh-my-opencode/omo-config-core` | 1 |
 | `@oh-my-opencode/openclaw-core` | 22 |
 | `@oh-my-opencode/rules-engine` | 4 |
-| `@oh-my-opencode/skills-loader-core` | 34 |
+| `@oh-my-opencode/skills-loader-core` | 33 |
 | `@oh-my-opencode/team-core` | 34 |
 | `@oh-my-opencode/tmux-core` | 4 |
 | `@oh-my-opencode/utils` | 38 |
@@ -113,7 +113,6 @@ Snapshot date: 2026-12-01. Total shim exports found: 231.
 | `packages/omo-opencode/src/features/mcp-oauth/step-up.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/mcp-oauth/storage.ts` | `@oh-my-opencode/mcp-client-core` |
 | `packages/omo-opencode/src/features/opencode-runtime-skills/index.ts` | `@oh-my-opencode/skills-loader-core` |
-| `packages/omo-opencode/src/features/opencode-runtime-skills/runtime-skill-config.ts` | `@oh-my-opencode/skills-loader-core` |
 | `packages/omo-opencode/src/features/opencode-runtime-skills/skill-markdown.ts` | `@oh-my-opencode/skills-loader-core` |
 | `packages/omo-opencode/src/features/opencode-runtime-skills/source-server.ts` | `@oh-my-opencode/skills-loader-core` |
 | `packages/omo-opencode/src/features/opencode-skill-loader/allowed-tools-parser.ts` | `@oh-my-opencode/skills-loader-core` |
