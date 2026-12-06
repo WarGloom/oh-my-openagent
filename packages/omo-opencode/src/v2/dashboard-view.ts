@@ -165,7 +165,7 @@ export function dashboardStateNodes(state: DashboardViewState | null, theme: Das
       return [
         text(
           { fg: theme.text.feedback.error.base, wrapMode: "word" },
-          `Could not load dashboard: ${dashboardLabel(state.message)}. Reopen the dashboard to retry.`,
+          `Could not load dashboard: ${dashboardLabel(state.message)}. Retrying automatically.`,
         ),
       ]
     default:
