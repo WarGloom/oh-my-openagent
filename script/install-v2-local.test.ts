@@ -48,7 +48,7 @@ async function runActivation(replies: readonly Reply[], cwd = repo, profile: "po
         return Response.json({ _tag: "RpcError", type: "rpc.unavailable" }, { status: 400 })
       }
       if (url.pathname === "/api/plugin") return Response.json({ data: [
-        ${JSON.stringify(plugin)}, "/.omo/worktrees/owc-v2-tui", "/oc-codex-multi-auth",
+        ${JSON.stringify(plugin)}, "/op/opencode-with-claude", "/oc-codex-multi-auth",
       ].map(path => ({ source: { type: "local", path }, state: { status: "active" } })) })
       if (url.pathname !== "/api/agent") throw new Error("Unexpected activation route")
       const reply = replies[Math.min(agentRequests++, replies.length - 1)]
@@ -183,9 +183,10 @@ async function runStop(options: { readonly unprotected: boolean; readonly alive:
     drain_seconds=600
     unprotected=$1
     service_pid=$2
+    evidence=/fixture
     registered_pid() { printf '%s\\n' "$service_pid"; }
     lab() {
-      printf 'lab %s\\n' "$*"
+      printf '%s: lab %s\\n' "\${lab_cli:-launcher}" "$*"
       [[ $* != *--drain* ]] || { printf 'unknown flag --drain\\n' >&2; return 1; }
     }
     ${stopService}
@@ -203,13 +204,17 @@ async function runStop(options: { readonly unprotected: boolean; readonly alive:
 }
 
 test("refuses to stop a running server that cannot drain unless an unprotected restart is requested", async () => {
+  // The verified candidate's CLI runs every stop, because the incumbent's may predate --handoff.
   expect(await runStop({ unprotected: false, alive: true })).toEqual({
     code: 1,
-    calls: ["lab service stop --drain 600"],
+    calls: ["/fixture/candidate/host-opencode: lab service stop --handoff --drain 600 --drain-report"],
   })
-  expect(await runStop({ unprotected: true, alive: true })).toEqual({ code: 0, calls: ["lab service stop"] })
-  // A registered process that is gone streams nothing, so it is cleaned up without a drain.
-  expect(await runStop({ unprotected: false, alive: false })).toEqual({ code: 0, calls: ["lab service stop"] })
+  expect(await runStop({ unprotected: true, alive: true })).toEqual({
+    code: 0,
+    calls: ["/fixture/candidate/host-opencode: lab service stop --handoff"],
+  })
+  // A registered process that is gone has nothing to stop, and a stop would discard the handoff it published.
+  expect(await runStop({ unprotected: false, alive: false })).toEqual({ code: 0, calls: [""] })
 })
 
 const rollback = installer.match(/^rollback\(\) \{\n[\s\S]*?^\}$/m)?.[0]
@@ -253,8 +258,8 @@ test("rollback stops a replacement that cannot drain without a drain and restore
     const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
     expect(code).toBe(7)
     expect((await readFile(join(root, "calls"), "utf8")).trim().split("\n")).toEqual([
-      "lab service stop --drain 600",
-      "lab service stop",
+      "lab service stop --handoff --drain 600 --drain-report",
+      "lab service stop --handoff",
       "restart",
     ])
     expect(await readFile(join(root, "repo/dist/index.js"), "utf8")).toBe("previous")
@@ -362,7 +367,62 @@ test("the main stop changes nothing when a running service cannot drain", async 
     expect(result.stdout).toContain("was not stopped and nothing was changed")
     expect(result.stdout).toContain("activation=0")
     expect(result.stdout).not.toContain("continued")
-    expect((await readFile(join(root, "calls"), "utf8")).trim().split("\n")).toEqual(["lab service stop --drain 600"])
+    expect((await readFile(join(root, "calls"), "utf8")).trim().split("\n")).toEqual([
+      "lab service stop --handoff --drain 600 --drain-report",
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+const snapshotTool = installer.match(/^snapshot_tool\(\) \{\n[\s\S]*?^\}$/m)?.[0]
+
+test("a replacement inherits the handoff its predecessor published, never a stale one", async () => {
+  if (!snapshotTool) throw new Error("Installer snapshot_tool missing")
+  const root = await mkdtemp(join(tmpdir(), "install-v2-handoff-"))
+  try {
+    const image = join(root, "image")
+    // The fake service records the ticket it was started with, then stays alive for the environment comparison.
+    await writeFile(
+      image,
+      '#!/usr/bin/python3 -I\nimport os, time\nopen(os.environ["HOME"] + "/ticket", "w").write(os.environ.get("OPENCODE_PTY_HANDOFF", "unset"))\ntime.sleep(5)\n',
+      { mode: 0o755 },
+    )
+    const registration = join(root, "service-local.json")
+    const ticket = { directory: "/run/daemon", instanceID: "instance", ticket: "ticket", expiresAt: Date.now() + 60_000 }
+    const source = { id: "old", pid: 4194305, url: "http://127.0.0.1:1" }
+    const start = async () => {
+      // The captured environment carries the ticket the incumbent itself was started with.
+      const result = await runShell(
+        `${snapshotTool}
+        printf 'HOME=%s\\0OPENCODE_PTY_HANDOFF=stale\\0' "$1" | snapshot_tool start "$2" "$3" >"$1/started"
+        read -r pid kind <"$1/started"
+        for _ in $(seq 50); do [[ -e $1/ticket ]] && break; sleep 0.1; done
+        printf 'HOME=%s\\0' "$1" | snapshot_tool compare "$pid" >/dev/null && printf 'compare=same\\n'
+        kill "$pid"
+        printf '%s %s\\n' "$kind" "$(cat "$1/ticket")"
+      `,
+        root,
+        image,
+        registration,
+      )
+      await rm(join(root, "ticket"), { force: true })
+      return result.stdout.trim().split("\n")
+    }
+
+    // given a current handoff published by the stopped service
+    await writeFile(registration + ".pty-handoff", JSON.stringify({ source, handoff: ticket, expiresAt: ticket.expiresAt }))
+    // then the replacement gets it, and the environment comparison ignores it
+    expect(await start()).toEqual(["compare=same", "handoff " + JSON.stringify(ticket)])
+
+    // given another service registered since the handoff was published
+    await writeFile(registration, JSON.stringify({ ...source, id: "other" }))
+    expect(await start()).toEqual(["compare=same", "fresh unset"])
+
+    // given an expired handoff and no registration
+    await rm(registration)
+    await writeFile(registration + ".pty-handoff", JSON.stringify({ source, handoff: ticket, expiresAt: Date.now() - 1 }))
+    expect(await start()).toEqual(["compare=same", "fresh unset"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

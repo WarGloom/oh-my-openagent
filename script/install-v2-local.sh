@@ -10,11 +10,11 @@ host=$ws/opencode
 binary=$host/packages/cli/dist/cli-linux-x64/bin/opencode
 launcher=/home/nikita/.local/bin/opencode-v2-lab
 standard_launcher=/home/nikita/.local/bin/opencode
-host_oid=dbb2486c5a82ce1f4b49a725279f3c92895c02e1
-host_checkout_oid=dbb2486c5a82ce1f4b49a725279f3c92895c02e1
-host_hash=c287cfbd9b3d21751d319e08071ee179354929370d467cb21a7a4702e2784783
-old_host_hash=6499606b056b96545910c526dacb8eb2b1293b290c18f8c16a6d2554dfe9adb9
-host_candidate=$ws/.tmp/v2-host-local-dbb2486c5a/cli-linux-x64/bin/opencode
+host_oid=dd53f31de3f5cb6158dc8166e5e8e8f8558ac687
+host_checkout_oid=dd53f31de3f5cb6158dc8166e5e8e8f8558ac687
+host_hash=200ab3d34784498d4b4e7f8d9bbf95e563c2fdff353f6758706d023aaf12ecc3
+old_host_hash=c287cfbd9b3d21751d319e08071ee179354929370d467cb21a7a4702e2784783
+host_candidate=$ws/.tmp/v2-host-local-dd53f31de3/cli-linux-x64/bin/opencode
 paths=(dist packages/lsp-tools-mcp/dist packages/lsp-daemon/dist packages/git-bash-mcp/dist packages/shared-skills/skills)
 
 fail() {
@@ -26,11 +26,13 @@ fail() {
 }
 g() { GIT_MASTER=1 GIT_OPTIONAL_LOCKS=0 command git "$@"; }
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
+# lab_cli, when set, names the CLI image that runs the command instead of the launcher's default.
+lab_cli=
 lab() {
 	if [[ $profile == dev ]]; then
-		env -u OPENCODE_V2_BIN HOME=/home/nikita "$launcher" dev "$@" 9>&-
+		env -u OPENCODE_V2_BIN ${lab_cli:+"OPENCODE_V2_BIN=$lab_cli"} HOME=/home/nikita "$launcher" dev "$@" 9>&-
 	else
-		env -u OPENCODE_V2_BIN -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME HOME=/home/nikita "$standard_launcher" "$@" 9>&-
+		env -u OPENCODE_V2_BIN -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME ${lab_cli:+"OPENCODE_V2_BIN=$lab_cli"} HOME=/home/nikita "$standard_launcher" "$@" 9>&-
 	fi
 }
 
@@ -46,7 +48,7 @@ host_flavor() {
 
 snapshot_tool() {
 	/usr/bin/python3 -I -c '
-import hashlib, hmac, os, re, secrets, subprocess, sys
+import hashlib, hmac, json, os, re, secrets, subprocess, sys, time
 from pathlib import Path
 
 def parse(raw):
@@ -63,6 +65,9 @@ def parse(raw):
 try:
     mode, *args = sys.argv[1:]
     old = parse(sys.stdin.buffer.read())
+    # A PTY handoff ticket belongs to one start, not to the service environment.
+    handoff_key = b"OPENCODE_PTY_HANDOFF"
+    old.pop(handoff_key, None)
     if mode == "validate":
         profile, pid, expected = args
         if profile == "dev":
@@ -99,17 +104,32 @@ try:
         def digest(value):
             return hmac.digest(key, value, hashlib.sha256)
         equal = True
-        for name in sorted(old.keys() | new.keys()):
+        for name in sorted((old.keys() | new.keys()) - {handoff_key}):
             same = name in old and name in new and hmac.compare_digest(digest(old[name]), digest(new[name]))
             print(name.decode("ascii"), "same" if same else "differs")
             equal &= same
         sys.exit(0 if equal else 1)
     elif mode == "start":
-        process = subprocess.Popen([args[0], "serve", "--service"], env=old, cwd=old[b"HOME"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(process.pid)
+        image, registration = args
+        # What the stopped service handed over (terminals and the shell commands of its daemon): the record its stop published
+        # for the next service, while it is current and no other service registered since. Anything else starts fresh.
+        try:
+            record = json.loads(Path(registration + ".pty-handoff").read_bytes())
+            current = json.loads(Path(registration).read_bytes()) if Path(registration).exists() else None
+            if record["handoff"] is not None and record["expiresAt"] > time.time() * 1000 and (
+                current is None or all(current.get(key) == record["source"].get(key) for key in ("id", "pid", "url"))
+            ):
+                old[handoff_key] = json.dumps(record["handoff"], separators=(",", ":")).encode()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        process = subprocess.Popen([image, "serve", "--service"], env=old, cwd=old[b"HOME"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(process.pid, "handoff" if handoff_key in old else "fresh")
     elif mode == "launcher":
+        cli, *argv = args
         old[b"HOME"] = b"/home/nikita"
-        os.execve(args[0], args, old)
+        if cli:
+            old[b"OPENCODE_V2_BIN"] = os.fsencode(cli)
+        os.execve(argv[0], argv, old)
     else:
         raise ValueError()
 except (OSError, ValueError, KeyError):
@@ -396,71 +416,90 @@ if [[ $operation == --detached-worker ]]; then
 		jq -e --arg plugin "file://$repo" 'any(.plugin[]; . == $plugin or (type == "array" and .[0] == $plugin))' "$lab_root/config/opencode/opencode.json" >/dev/null || fail 'Dev is not configured to load its isolated OMO copy.'
 	fi
 	if [[ $profile == dev ]]; then
-		lab() { with_snapshot launcher "$launcher" "$profile" "$@"; }
+		lab() { with_snapshot launcher "$lab_cli" "$launcher" "$profile" "$@"; }
 	else
-		lab() { with_snapshot launcher "$standard_launcher" "$@"; }
+		lab() { with_snapshot launcher "$lab_cli" "$standard_launcher" "$@"; }
 	fi
 fi
 
-# Stops the registered service once its model steps in flight have finished. A dead process streams nothing, and the
-# caller may accept cutting them with --unprotected-restart; otherwise a server that cannot drain keeps running.
+# Stops the registered service and hands its running work to the next one: the process daemon keeps its shell commands
+# and terminals, and full Code Mode scripts are saved for the next server, which also continues each interrupted turn.
+# Only a model response in flight cannot move, so the drain waits for those alone; the caller may accept cutting them
+# with --unprotected-restart, and otherwise a server that cannot drain keeps running. The verified candidate's CLI runs
+# the stop because the incumbent's may predate --handoff. Without a running service there is nothing to stop, and a stop
+# would discard the handoff a previous stop published.
 stop_service() {
-	local pid
-	if ((unprotected)) || ! pid=$(registered_pid 2>/dev/null) || ! kill -0 "$pid" 2>/dev/null; then
-		lab service stop
+	local pid lab_cli=$evidence/candidate/host-opencode
+	pid=$(registered_pid 2>/dev/null) && kill -0 "$pid" 2>/dev/null || return 0
+	if ((unprotected)); then
+		lab service stop --handoff
 		return
 	fi
-	lab service stop --drain "$drain_seconds"
+	lab service stop --handoff --drain "$drain_seconds" --drain-report
 }
 
+# Clones the stopped application state. Only reflinks and the blob comparison run here, while the service is down; the
+# slower SQLite validation of the private clone waits until the replacement serves (verify_migration_backup), so the
+# outage and the PTY handoff ticket's lifetime do not include it.
 create_migration_backup() {
-	local root="$evidence/previous/application-state" db=$migration_data/opencode-local.db blobs=$migration_data/blobs tmp blob_rows=0 blob_path blob_size checkpoint special
-	tmp="$evidence/previous/.application-state.$stamp.tmp"
-	mkdir -m 0700 "$tmp" || fail "Cannot create migration backup directory."
+	local db=$migration_data/opencode-local.db blobs=$migration_data/blobs special
+	migration_tmp="$evidence/previous/.application-state.$stamp.tmp"
+	mkdir -m 0700 "$migration_tmp" || fail "Cannot create migration backup directory."
 	[[ ! -L $db && ! -L $db-wal && ! -e $db-journal && ! -L $db-journal ]] || fail 'Unexpected SQLite paths or rollback journal.'
 	if [[ -e "$db" ]]; then
 		[[ -f $db ]] || fail 'SQLite database is not a regular file.'
-		cp --reflink=always -- "$db" "$tmp/opencode-local.db" || fail 'SQLite reflink failed.'
+		cp --reflink=always -- "$db" "$migration_tmp/opencode-local.db" || fail 'SQLite reflink failed.'
 		if [[ -e $db-wal ]]; then
 			[[ -f $db-wal ]] || fail 'SQLite WAL is not a regular file.'
-			cp --reflink=always -- "$db-wal" "$tmp/opencode-local.db-wal" || fail 'SQLite WAL reflink failed.'
+			cp --reflink=always -- "$db-wal" "$migration_tmp/opencode-local.db-wal" || fail 'SQLite WAL reflink failed.'
 		fi
-		chmod 0600 "$tmp/opencode-local.db"
-		# Checkpoint only the private clone. A stopped server can still leave committed frames in its WAL.
-		checkpoint=$(sqlite3 -batch -bail "$tmp/opencode-local.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA quick_check;') || fail 'SQLite backup validation failed.'
-		[[ $checkpoint == $'0|0|0\nok' || $checkpoint == $'0|-1|-1\nok' ]] || fail 'SQLite backup failed checkpoint or quick_check.'
-		printf "database=present\n" >"$tmp/manifest"
+		chmod 0600 "$migration_tmp/opencode-local.db"
 	else
 		[[ ! -e $db-wal ]] || fail 'SQLite WAL exists without its database.'
-		: >"$tmp/database.absent"; chmod 0600 "$tmp/database.absent"
-		printf "database=absent\n" >"$tmp/manifest"
+		: >"$migration_tmp/database.absent"; chmod 0600 "$migration_tmp/database.absent"
 	fi
 	[[ ! -L $blobs && ( ! -e $blobs || -d $blobs ) ]] || fail 'Blob root is not a real directory.'
 	if [[ -d "$blobs" ]]; then
 		special=$(find "$blobs" -mindepth 1 ! -type d ! -type f -print -quit) || fail 'Cannot inspect blob directory.'
 		[[ -z $special ]] || fail 'Blob directory contains a linked or special file.'
-		mkdir -m 0700 "$tmp/blobs"; cp -a --reflink=always "$blobs/." "$tmp/blobs/" || fail "Blob backup failed."
-		( cd "$blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$tmp/source-blobs.sha256"
-		( cd "$tmp/blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$tmp/blobs.sha256"
-		cmp -s "$tmp/source-blobs.sha256" "$tmp/blobs.sha256" || fail "Blob backup differs from source."
-		if [[ -e "$db" ]]; then
+		mkdir -m 0700 "$migration_tmp/blobs"; cp -a --reflink=always "$blobs/." "$migration_tmp/blobs/" || fail "Blob backup failed."
+		( cd "$blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$migration_tmp/source-blobs.sha256"
+		( cd "$migration_tmp/blobs" && find . -type f -printf "%P\0" | sort -z | xargs -0 -r sha256sum ) >"$migration_tmp/blobs.sha256"
+		cmp -s "$migration_tmp/source-blobs.sha256" "$migration_tmp/blobs.sha256" || fail "Blob backup differs from source."
+	else
+		: >"$migration_tmp/blobs.absent"; chmod 0600 "$migration_tmp/blobs.absent"
+	fi
+}
+
+# Validates the private clone and publishes it as the rollback pair. It reads only the clone.
+verify_migration_backup() {
+	local tmp=$migration_tmp root="$evidence/previous/application-state" blob_rows=0 blob_path blob_size checkpoint
+	if [[ -e $tmp/opencode-local.db ]]; then
+		# Checkpoint only the private clone. A stopped server can still leave committed frames in its WAL.
+		checkpoint=$(sqlite3 -batch -bail "$tmp/opencode-local.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA quick_check;') || fail 'SQLite backup validation failed.'
+		[[ $checkpoint == $'0|0|0\nok' || $checkpoint == $'0|-1|-1\nok' ]] || fail 'SQLite backup failed checkpoint or quick_check.'
+		printf "database=present\n" >"$tmp/manifest"
+	else
+		printf "database=absent\n" >"$tmp/manifest"
+	fi
+	if [[ -d $tmp/blobs ]]; then
+		if [[ -e $tmp/opencode-local.db ]]; then
 			blob_rows=$(sqlite3 -readonly "$tmp/opencode-local.db" "SELECT count(*) FROM blob_v2;") || fail "Cannot inspect blob rows."
 			if [[ $blob_rows =~ ^[1-9][0-9]*$ ]]; then
 				sqlite3 -readonly -separator "|" "$tmp/opencode-local.db" "SELECT id,bytes FROM blob_v2;" >"$tmp/referenced-blobs" || fail "Cannot enumerate referenced blobs."
 				while IFS="|" read -r blob_path blob_size; do
 					[[ $blob_path =~ ^[a-zA-Z0-9_-]+$ && $blob_size =~ ^[0-9]+$ ]] || fail 'Invalid blob catalog entry.'
-					[[ -f "$blobs/$blob_path" && -f "$tmp/blobs/$blob_path" ]] || fail "Referenced blob is missing."
+					[[ -f "$tmp/blobs/$blob_path" ]] || fail "Referenced blob is missing."
 					[[ $(stat -c %s "$tmp/blobs/$blob_path") == "$blob_size" ]] || fail "Referenced blob size mismatch."
 				done <"$tmp/referenced-blobs"
 			fi
 		fi
 		printf "blobs=present;rows=%s\n" "${blob_rows:-0}" >>"$tmp/manifest"
 	else
-		if [[ -e "$db" ]]; then
+		if [[ -e $tmp/opencode-local.db ]]; then
 			blob_rows=$(sqlite3 -readonly "$tmp/opencode-local.db" "SELECT count(*) FROM blob_v2;") || fail "Cannot inspect blob rows."
 			[[ $blob_rows == 0 ]] || fail "Blob rows exist but blob directory is absent."
 		fi
-		: >"$tmp/blobs.absent"; chmod 0600 "$tmp/blobs.absent"
 		printf "blobs=absent;rows=%s\n" "${blob_rows:-0}" >>"$tmp/manifest"
 	fi
 	chmod 0600 "$tmp/manifest"; mv -T "$tmp" "$root" || fail "Cannot publish migration backup."
@@ -512,14 +551,17 @@ for proc in Path("/proc").iterdir():
 ' "$binary"
 }
 
-# Runs only after stop_service, so it starts a stopped service and has nothing to drain.
+# Runs only after stop_service, so it starts a stopped service and has nothing to drain. Both paths pass on the handoff
+# the stop published; `service restart` would run a stop first, which discards it.
 restart_service() {
 	if [[ $operation != --detached-worker ]]; then
-		lab service restart
+		lab service start
 		return
 	fi
-	local child current attempt
-	child=$(with_snapshot start "${1:-$binary}") || return 1
+	local started child current attempt
+	started=$(with_snapshot start "${1:-$binary}" "$registration") || return 1
+	child=${started%% *}
+	printf 'Replacement PID %s started (%s)\n' "$child" "${started#* }"
 	replacement_pid=$child
 	for ((attempt = 0; attempt < 200; attempt++)); do
 		current=$(registered_pid 2>/dev/null) || current=
@@ -554,6 +596,7 @@ started_replacement=0
 host_swapped=0
 migration_fenced=0
 migration_socket_input=
+migration_tmp=
 replacement_pid=
 moved=()
 rollback() {
@@ -564,7 +607,9 @@ rollback() {
 			lab service stop --drain "$drain_seconds" >>"$evidence/rollback.log" 2>&1 ||
 				printf 'Could not drain the migration candidate; do not stop it without a drain.\n' >&2
 		fi
-		printf 'Migration may have run; do not enable the old host or restore data without reviewing writes. Pair: %s; candidate: %s\n' "$evidence/previous/application-state" "$migration_host" | tee -a "$evidence/failure.log" >&2
+		pair=$evidence/previous/application-state
+		[[ -d $pair ]] || pair="${migration_tmp:-$pair} (clone not validated)"
+		printf 'Migration may have run; do not enable the old host or restore data without reviewing writes. Pair: %s; candidate: %s\n' "$pair" "$migration_host" | tee -a "$evidence/failure.log" >&2
 		exit "$result"
 	fi
 	if ((activation)); then
@@ -573,7 +618,7 @@ rollback() {
 		# The replacement failed verification, so the old build comes back even when its steps cannot finish in time.
 		if (( ! ${migration_backup:-0} )) && ! stop_service >>"$evidence/rollback.log" 2>&1; then
 			printf 'The replacement %s service was not drained; stopping it without a drain.\n' "$profile" >>"$evidence/rollback.log"
-			lab service stop >>"$evidence/rollback.log" 2>&1
+			lab_cli=$evidence/candidate/host-opencode lab service stop --handoff >>"$evidence/rollback.log" 2>&1
 		fi
 		restored=1
 		for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
@@ -641,9 +686,9 @@ if ((migration_backup)); then
 	migration_fenced=1
 	chmod a-x "$binary"
 	migration_cli=$rollback_host
-	lab() { with_snapshot launcher "$migration_cli" "$@"; }
+	lab() { with_snapshot launcher "" "${lab_cli:-$migration_cli}" "$@"; }
 fi
-printf 'Draining and stopping %s service (up to %ss), then installing verified artifacts.\n' "$profile" "$drain_seconds"
+printf 'Handing off and stopping %s service after its model responses in flight (up to %ss), then installing verified artifacts.\n' "$profile" "$drain_seconds"
 old_pid=$(registered_pid 2>/dev/null) || old_pid=
 if ! stop_service >"$evidence/stop.log" 2>&1; then
 	if [[ -n $old_pid ]] && kill -0 "$old_pid" 2>/dev/null; then
@@ -770,6 +815,7 @@ try {
 unset password
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
 if ((migration_backup)); then
+	verify_migration_backup
 	[[ $(registered_pid) == "$replacement_pid" ]] || fail 'Migration candidate lost ownership before publication.'
 	mv -T "$migration_host" "$binary"
 fi
