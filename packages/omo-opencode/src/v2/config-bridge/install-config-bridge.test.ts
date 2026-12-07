@@ -162,7 +162,6 @@ describe("installConfigBridge", () => {
         type: "remote",
         url: "https://mcp.context7.com/mcp",
         disabled: false,
-        codemode: false,
       })
       expect(fake.builtMcp().get("lsp")).toMatchObject({ type: "local", command: ["node", "lsp.mjs"], disabled: true })
       expect(fake.builtMcp().has("broken")).toBe(false)

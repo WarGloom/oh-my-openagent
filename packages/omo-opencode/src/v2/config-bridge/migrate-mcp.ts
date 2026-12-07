@@ -25,8 +25,8 @@ function migrateOauth(oauth: unknown): Record<string, string | number> | false |
 /**
  * Ported from OpenCode 2.x `ConfigMigrateV1.migrateMcp` (anomalyco/opencode v2.0.28): `enabled`
  * inverts to `disabled`, a numeric timeout fills catalog and execution, and oauth fields become
- * snake_case. `codemode: false` keeps the server's tools directly callable, as on 1.x, instead of
- * folding them behind the CodeMode `execute` tool.
+ * snake_case. `codemode` stays unset, so the host's Code Mode default applies as it does to every other
+ * configured server.
  */
 export function migrateMcpConfig(v1: unknown): V2McpServerConfig | undefined {
   if (!isRecord(v1)) return undefined
@@ -42,7 +42,6 @@ export function migrateMcpConfig(v1: unknown): V2McpServerConfig | undefined {
       ...(typeof v1.cwd === "string" ? { cwd: v1.cwd } : {}),
       ...(environment === undefined ? {} : { environment }),
       ...disabled,
-      codemode: false,
       ...timeout,
     }
   }
@@ -56,7 +55,6 @@ export function migrateMcpConfig(v1: unknown): V2McpServerConfig | undefined {
       ...(headers === undefined ? {} : { headers }),
       ...(oauth === undefined ? {} : { oauth }),
       ...disabled,
-      codemode: false,
       ...timeout,
     }
   }

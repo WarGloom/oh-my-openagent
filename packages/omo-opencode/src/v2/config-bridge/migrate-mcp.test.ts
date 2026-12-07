@@ -3,7 +3,7 @@ import { migrateMcpConfig } from "./migrate-mcp"
 
 describe("migrateMcpConfig", () => {
   describe("#given a local 1.x MCP entry", () => {
-    it("#when migrated #then command, cwd and environment carry over and enabled inverts to disabled", () => {
+    it("#when migrated #then command, cwd and environment carry over, enabled inverts to disabled and Code Mode stays at the host default", () => {
       // given
       const v1 = {
         type: "local",
@@ -23,7 +23,6 @@ describe("migrateMcpConfig", () => {
         cwd: "/srv",
         environment: { KEY: "v" },
         disabled: true,
-        codemode: false,
       })
     })
 
@@ -37,7 +36,7 @@ describe("migrateMcpConfig", () => {
   })
 
   describe("#given a remote 1.x MCP entry", () => {
-    it("#when migrated #then url and headers carry over and a numeric timeout fills catalog and execution", () => {
+    it("#when migrated #then url and headers carry over, a numeric timeout fills catalog and execution and Code Mode stays at the host default", () => {
       // given
       const v1 = {
         type: "remote",
@@ -55,7 +54,6 @@ describe("migrateMcpConfig", () => {
         url: "https://mcp.example.com/mcp",
         headers: { Authorization: "Bearer x" },
         timeout: { catalog: 15_000, execution: 15_000 },
-        codemode: false,
       })
     })
 
