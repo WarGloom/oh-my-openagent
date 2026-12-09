@@ -20,7 +20,7 @@ import { restoreFallbackState, snapshotFallbackState } from "./fallback-state-sn
 import { buildRetryModelPayload } from "./retry-model-payload"
 import { resolveRuntimeModelSettings } from "./runtime-model-settings"
 import { resolveFallbackBootstrapModel } from "./fallback-bootstrap-model"
-import type { HookDeps } from "./types"
+import type { FallbackState, HookDeps } from "./types"
 import { forgetNativeRecovery, nativeRecoveryState } from "../../v2/native-recovery-state"
 import { showFallbackToast } from "./fallback-retry-dispatcher"
 import { createNativeQuotaSignals } from "./native-quota-signals"
@@ -60,6 +60,15 @@ export type NativeFallbackInput = {
   readonly onExhausted?: () => void
 }
 
+/** A native fallback that outlives the process, so the configured primary can return after a restart. */
+export type NativeFallbackRecord = { readonly original: string; readonly current: string; readonly resetAt?: number }
+
+export type NativeFallbackStore = {
+  readonly load: (sessionID: string) => Promise<NativeFallbackRecord | undefined>
+  readonly save: (sessionID: string, record: NativeFallbackRecord) => Promise<void>
+  readonly remove: (sessionID: string) => Promise<void>
+}
+
 function nativeModelChain(
   config: Partial<FallbackModelObject> & { fallback_models?: FallbackModels; models?: FallbackModels },
 ) {
@@ -79,6 +88,41 @@ export function createNativeFallbackController(deps: HookDeps) {
   let active = false
   const quota = createNativeQuotaSignals()
   let currentConnections: () => Promise<ReadonlyMap<string, string>> = async () => new Map()
+  let fallbackStore: NativeFallbackStore | undefined
+  const saveStoredFallback = async (sessionID: string, state: FallbackState): Promise<void> => {
+    const resetAt = state.modelCooldownUntil?.get(modelIdentity(state.originalModel) ?? state.originalModel)
+    try {
+      await fallbackStore?.save(sessionID, {
+        original: state.originalModel,
+        current: state.currentModel,
+        ...(resetAt === undefined ? {} : { resetAt }),
+      })
+    } catch (error) {
+      log(`[${HOOK_NAME}] Could not store the native fallback`, { sessionID, error: String(error) })
+    }
+  }
+  const loadStoredFallback = async (sessionID: string): Promise<FallbackState | undefined> => {
+    let record: NativeFallbackRecord | undefined
+    try {
+      record = await fallbackStore?.load(sessionID)
+    } catch (error) {
+      log(`[${HOOK_NAME}] Could not read the stored native fallback`, { sessionID, error: String(error) })
+      return undefined
+    }
+    if (!record) return undefined
+    const state = createFallbackState(record.original)
+    state.currentModel = record.current
+    if (record.resetAt !== undefined)
+      state.modelCooldownUntil = new Map([[modelIdentity(record.original) ?? record.original, record.resetAt]])
+    return state
+  }
+  const removeStoredFallback = async (sessionID: string): Promise<void> => {
+    try {
+      await fallbackStore?.remove(sessionID)
+    } catch (error) {
+      log(`[${HOOK_NAME}] Could not remove the stored native fallback`, { sessionID, error: String(error) })
+    }
+  }
   const unavailable = async (): Promise<ReadonlySet<string>> => {
     const connections = await currentConnections()
     const models = new Set<string>()
@@ -157,6 +201,9 @@ export function createNativeFallbackController(deps: HookDeps) {
     setCurrentConnections: (read: () => Promise<ReadonlyMap<string, string>>) => {
       currentConnections = read
     },
+    setFallbackStore: (store: NativeFallbackStore) => {
+      fallbackStore = store
+    },
     notifyStalledAgain(): void {
       // Best effort, not awaited: a toast that never settles must not hold the watchdog.
       void deps.ctx.client.tui
@@ -176,11 +223,16 @@ export function createNativeFallbackController(deps: HookDeps) {
       deps.sessionLastAccess.delete(sessionID)
       if (promptParamSessions.delete(sessionID)) clearSessionPromptParams(sessionID)
       forgetNativeRecovery(sessionID)
+      void removeStoredFallback(sessionID)
     },
     async restorePrimary(
       input: { readonly sessionID: string; readonly agent?: string; readonly model: string; readonly variant?: string },
       apply: (model: RetryModel) => Promise<void>,
     ): Promise<void> {
+      if (!nativeRecoveryState.states.has(input.sessionID)) {
+        const stored = await loadStoredFallback(input.sessionID)
+        if (stored && !nativeRecoveryState.states.has(input.sessionID)) nativeRecoveryState.states.set(input.sessionID, stored)
+      }
       const state = nativeRecoveryState.states.get(input.sessionID)
       if (!state || nativeRecoveryState.inFlight.has(input.sessionID)) return
       const applied = nativeSessionModels.get(input.sessionID)
@@ -193,6 +245,7 @@ export function createNativeFallbackController(deps: HookDeps) {
         nativeRecoveryState.states.set(input.sessionID, nextState)
         nativeSessionModels.delete(input.sessionID)
         if (promptParamSessions.delete(input.sessionID)) clearSessionPromptParams(input.sessionID)
+        await removeStoredFallback(input.sessionID)
         return
       }
       if (
@@ -225,6 +278,7 @@ export function createNativeFallbackController(deps: HookDeps) {
         deps.sessionStates.set(input.sessionID, state)
         nativeSessionModels.set(input.sessionID, payload)
         if (promptParamSessions.delete(input.sessionID)) clearSessionPromptParams(input.sessionID)
+        await removeStoredFallback(input.sessionID)
       } finally {
         nativeRecoveryState.inFlight.delete(input.sessionID)
       }
@@ -374,6 +428,7 @@ export function createNativeFallbackController(deps: HookDeps) {
         }
         pass.lastSelected = selected.newModel
         state.pendingFallbackModel = undefined
+        await saveStoredFallback(input.sessionID, state)
         nativeSessionModels.set(input.sessionID, applied ?? payload)
         const requestSettings = {
           reasoningEffort: payload.reasoningEffort,

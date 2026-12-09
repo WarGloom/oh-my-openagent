@@ -21,6 +21,7 @@ import { createV2Setup } from "./create-v2-setup"
 import { createFakePluginContext } from "./fake-plugin-context"
 import { bindNativeRuntimeFallback, installNativeRuntimeFallback } from "./native-runtime-fallback"
 import { createSessionTracker } from "./session-tracker"
+import { forgetNativeRecovery } from "./native-recovery-state"
 import { clearAllSessionPromptParams, getSessionPromptParams } from "../shared/session-prompt-params-state"
 import type {
   V2HttpResponseHookEvent,
@@ -555,6 +556,48 @@ describe("native runtime fallback", () => {
     ])
   })
 
+  test("restores the configured primary after a restart drops the in-memory fallback state", async () => {
+    // given
+    const clock = installRuntimeFallbackTestClock(Date.parse("2026-11-06T10:00:00Z"))
+    cleanups.push(clock.restore)
+    const f = fixture({
+      agents: { sisyphus: { models: ["anthropic/first", "anthropic/second"] } },
+      runtime_fallback: { cooldown_seconds: 0, restore_primary_after_cooldown: true },
+    })
+    await install(f)
+    await f.fake.triggerRetry(retry({ type: "provider.quota", message: "quota exceeded", retryAfterMs: 3_600_000 }))
+    forgetNativeRecovery("ses_main")
+    // when
+    await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_before_reset", prompt: { text: "next" } })
+    await clock.advanceBy(3_600_000)
+    await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_after_reset", prompt: { text: "next" } })
+    // then
+    expect(f.fake.sessionCalls).toEqual([
+      { kind: "switchModel", sessionID: "ses_main", model: { ...second, variant: undefined } },
+      { kind: "switchModel", sessionID: "ses_main", model: { ...first, variant: undefined } },
+    ])
+  })
+
+  test("keeps a model the user selected after a fallback when the in-memory state is gone", async () => {
+    // given
+    const f = fixture({
+      agents: { sisyphus: { models: ["anthropic/first", "anthropic/second"] } },
+      runtime_fallback: { cooldown_seconds: 0, restore_primary_after_cooldown: true },
+    })
+    await install(f)
+    await f.fake.triggerRetry(retry({ type: "provider.quota", message: "quota exceeded" }))
+    forgetNativeRecovery("ses_main")
+    const selected = { providerID: "anthropic", id: "third" }
+    await f.fake.context.session.switchModel({ sessionID: "ses_main", model: selected })
+    // when
+    await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_user_choice", prompt: { text: "next" } })
+    await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_user_choice_2", prompt: { text: "next" } })
+    // then
+    expect(f.fake.sessionCalls).toEqual([
+      { kind: "switchModel", sessionID: "ses_main", model: { ...second, variant: undefined } },
+      { kind: "switchModel", sessionID: "ses_main", model: selected },
+    ])
+  })
   test("continues after the current chain entry when a new quota observation removes it", async () => {
     const clock = installRuntimeFallbackTestClock(Date.parse("2026-11-06T10:00:00Z"))
     cleanups.push(clock.restore)

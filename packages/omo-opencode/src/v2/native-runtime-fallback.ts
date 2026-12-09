@@ -12,8 +12,11 @@ import { createNativeProgressWatchdog } from "./native-progress-watchdog"
 import { recoverNativeFailure, recoveryMessageID, nativeRecoveryState } from "./native-recovery-state"
 import { getDelegatedChildSessionBootstrap } from "../shared/delegated-child-session-bootstrap"
 import { applySessionPromptParams } from "../shared/session-prompt-params-helpers"
+import { z } from "zod"
 
 const controllers = new WeakMap<Hooks, NativeFallbackController>()
+const storedFallbackSchema = z.object({ original: z.string(), current: z.string(), resetAt: z.number().optional() })
+const storedFallbackKey = (sessionID: string): string => `runtime-fallback:${sessionID}`
 
 function isRateLimit(error: V2StructuredError): boolean {
   if (error.type === "provider.quota" || classifyErrorType(classifierError(error)) === "quota_exceeded") return false
@@ -125,6 +128,13 @@ export async function installNativeRuntimeFallback(
     }
     return connections
   })
+  const storage = context.storage
+  if (storage)
+    controller.setFallbackStore({
+      load: async (sessionID) => storedFallbackSchema.nullish().parse(await storage.get(storedFallbackKey(sessionID))) ?? undefined,
+      save: (sessionID, record) => storage.set(storedFallbackKey(sessionID), record),
+      remove: (sessionID) => storage.remove(storedFallbackKey(sessionID)),
+    })
   const quotaRegistrations = await Promise.all(
     ["openai", "anthropic"].map((providerID) =>
       context.session.hook(
