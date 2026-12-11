@@ -3,6 +3,7 @@ import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
 import { pollSyncSession } from "./sync-session-poller"
 import { __resetTimingConfig, __setTimingConfig } from "./timing"
 import type { OpencodeClient, ToolContextWithMetadata } from "./types"
+import { createVirtualClock } from "../../../../../test-support/virtual-clock"
 
 const toolContext: ToolContextWithMetadata = {
   sessionID: "ses_parent",
@@ -103,6 +104,7 @@ describe("pollSyncSession internal all-complete wakes", () => {
       {
         sessionID: "ses_test",
         agentToUse: "sisyphus",
+        ...createVirtualClock(),
         toastManager: null,
         taskId: undefined,
       },
@@ -144,6 +146,7 @@ describe("pollSyncSession internal all-complete wakes", () => {
       {
         sessionID: "ses_test",
         agentToUse: "sisyphus",
+        ...createVirtualClock(),
         toastManager: null,
         taskId: undefined,
       },
@@ -179,6 +182,7 @@ describe("pollSyncSession internal all-complete wakes", () => {
       {
         sessionID: "ses_test",
         agentToUse: "sisyphus",
+        ...createVirtualClock(),
         toastManager: null,
         taskId: undefined,
       },
@@ -215,6 +219,7 @@ describe("pollSyncSession internal all-complete wakes", () => {
       {
         sessionID: "ses_test",
         agentToUse: "sisyphus",
+        ...createVirtualClock(),
         toastManager: null,
         taskId: undefined,
       },
@@ -250,6 +255,7 @@ describe("pollSyncSession internal all-complete wakes", () => {
       {
         sessionID: "ses_test",
         agentToUse: "sisyphus",
+        ...createVirtualClock(),
         toastManager: null,
         taskId: undefined,
       },

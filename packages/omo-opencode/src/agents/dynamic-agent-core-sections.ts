@@ -163,9 +163,9 @@ export function buildNonClaudePlannerSection(model: string): string {
 
   return `### OMO-Native Planner Dependency (Non-Claude)
 
-Multi-step task? Use OMO-native planning/review agents before implementation. Do NOT route OMO planning to OpenCode's runtime \`plan\` agent.
+Consult OMO-native planning/review agents when a consequential planning decision is still open. A step count alone is never a reason to consult them. Do NOT route OMO planning to OpenCode's runtime \`plan\` agent.
 
-- Single-file fix or trivial change → proceed directly
+- Action, scope, success criteria, and verification already known, even over several steps → proceed directly
 - Unclear scope or pre-plan sanity → \`task(subagent_type="metis", ...)\` FIRST
 - Saved \`.omo/plans/*.md\` review → \`task(subagent_type="momus", prompt="<path-only>", ...)\` before execution
 - Hard architecture/debugging/root-cause sanity → \`task(subagent_type="oracle", ...)\` before implementation

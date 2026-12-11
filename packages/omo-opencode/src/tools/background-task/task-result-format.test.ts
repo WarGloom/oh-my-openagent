@@ -78,6 +78,25 @@ describe("formatTaskResult", () => {
     expect(output).not.toContain("Aborted")
     expect(output).toContain("Final report: fix landed")
   })
+
+  test("marks a completed task with no text output as an empty result instead of a plain success body", async () => {
+    //#given
+    const task = createTask({ id: "task-empty", sessionId: "ses-empty" })
+    const client: BackgroundOutputClient = {
+      session: {
+        messages: async () => ({
+          data: [{ info: { role: "assistant", time: { created: 1 } }, parts: [{ type: "tool", tool: "bash" }] }],
+        }),
+      },
+    }
+
+    //#when
+    const output = await formatTaskResult(task, client)
+
+    //#then
+    expect(output).toContain("Empty result: the task's new messages contain no text output.")
+    expect(output).not.toContain("(No text output)")
+  })
 })
 
 describe("formatTaskResult launch denial", () => {

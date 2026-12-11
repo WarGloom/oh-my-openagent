@@ -165,14 +165,20 @@ export async function pollSyncSession(
     hasActiveChildBackgroundTasks?: (sessionID: string) => boolean
     hasPendingParentWake?: (sessionID: string) => boolean
     childWakeGraceMs?: number
+    /** Injectable clock (default Date.now). Tests drive a virtual clock so no poll result depends on wall time. */
+    now?: () => number
+    /** Injectable poll delay (default real timer wait). Tests advance the virtual clock here instead of sleeping. */
+    sleep?: (ms: number) => Promise<void>
   },
   timeoutMs?: number,
 ): Promise<string | null> {
+  const now = input.now ?? Date.now
+  const sleep = input.sleep ?? wait
   const syncTiming = getTimingConfig()
   const maxPollTimeMs = Math.max(timeoutMs ?? getDefaultSyncPollTimeoutMs(), 50)
   const activeNoProgressTimeoutMs = Math.max(input.activeNoProgressTimeoutMs ?? 5 * 60 * 1000, 50)
   const maxTurns = input.maxAssistantTurns ?? DEFAULT_MAX_ASSISTANT_TURNS
-  const pollStart = Date.now()
+  const pollStart = now()
   let inactiveStart = pollStart
   let activeNoProgressStart: number | undefined
   let lastProgressSignature: string | null = null
@@ -212,8 +218,8 @@ export async function pollSyncSession(
     if (childWaitAssistantId === undefined || currentAssistantId !== childWaitAssistantId) {
       return false
     }
-    childSettleStartedAt ||= Date.now()
-    return Date.now() - childSettleStartedAt < childSettleMs
+    childSettleStartedAt ||= now()
+    return now() - childSettleStartedAt < childSettleMs
   }
 
   log("[task] Starting poll loop", {
@@ -225,7 +231,7 @@ export async function pollSyncSession(
   })
 
   while (true) {
-    const inactiveElapsedMs = Date.now() - inactiveStart
+    const inactiveElapsedMs = now() - inactiveStart
     if (activeNoProgressStart === undefined && inactiveElapsedMs >= maxPollTimeMs) {
       timeoutReason = "inactive"
       break
@@ -247,7 +253,7 @@ export async function pollSyncSession(
             error: errorMessage,
           })
           if (attempt < abortFetchAttempts) {
-            await wait(syncTiming.POLL_INTERVAL_MS)
+            await sleep(syncTiming.POLL_INTERVAL_MS)
           }
         }
       }
@@ -266,7 +272,7 @@ export async function pollSyncSession(
       return `Task aborted.\n\nSession ID: ${input.sessionID}`
     }
 
-    await wait(syncTiming.POLL_INTERVAL_MS)
+    await sleep(syncTiming.POLL_INTERVAL_MS)
     pollCount++
 
     let sessionStatus: SessionStatusSnapshot | undefined
@@ -314,7 +320,7 @@ export async function pollSyncSession(
         hasRunningToolPart(observedMessages)
       if (progressSignature !== null) lastProgressSignature = progressSignature
       if (hasProgress) {
-        inactiveStart = Date.now()
+        inactiveStart = now()
         activeNoProgressStart = inactiveStart
       }
 
@@ -322,12 +328,12 @@ export async function pollSyncSession(
         log("[task] Poll status", {
           sessionID: input.sessionID,
           pollCount,
-          elapsed: Math.floor((Date.now() - pollStart) / 1000) + "s",
-          inactiveElapsed: Math.floor((Date.now() - inactiveStart) / 1000) + "s",
+          elapsed: Math.floor((now() - pollStart) / 1000) + "s",
+          inactiveElapsed: Math.floor((now() - inactiveStart) / 1000) + "s",
           activeNoProgressElapsed:
             activeNoProgressStart === undefined
               ? undefined
-              : Math.floor((Date.now() - activeNoProgressStart) / 1000) + "s",
+              : Math.floor((now() - activeNoProgressStart) / 1000) + "s",
           sessionStatus: sessionStatus?.type ?? "not_in_status",
           statusAttempt: sessionStatus?.attempt,
           statusNext: sessionStatus?.next,
@@ -349,8 +355,8 @@ export async function pollSyncSession(
         return retryStatusError
       }
 
-      activeNoProgressStart ??= Date.now()
-      if (Date.now() - activeNoProgressStart >= activeNoProgressTimeoutMs) {
+      activeNoProgressStart ??= now()
+      if (now() - activeNoProgressStart >= activeNoProgressTimeoutMs) {
         timeoutReason = "active_no_progress"
         break
       }
@@ -359,7 +365,7 @@ export async function pollSyncSession(
       const statusRevision =
         sessionStatus && (sessionStatus.updatedAt ?? sessionStatus.revision ?? sessionStatus.messageCount)
       const statusChanged = statusRevision !== undefined && String(statusRevision) !== lastStatusRevision
-      if (statusChanged) inactiveStart = Date.now()
+      if (statusChanged) inactiveStart = now()
       if (
         hasFetchedNonActiveMessages &&
         !statusChanged &&
@@ -384,20 +390,20 @@ export async function pollSyncSession(
       )
       const hasProgress = progressSignature !== null && progressSignature !== lastProgressSignature
       if (progressSignature !== null) lastProgressSignature = progressSignature
-      if (hasProgress) inactiveStart = Date.now()
+      if (hasProgress) inactiveStart = now()
 
       if (pollCount % 10 === 0) {
         log("[task] Poll status", {
           sessionID: input.sessionID,
           pollCount,
-          elapsed: Math.floor((Date.now() - pollStart) / 1000) + "s",
-          inactiveElapsed: Math.floor((Date.now() - inactiveStart) / 1000) + "s",
+          elapsed: Math.floor((now() - pollStart) / 1000) + "s",
+          inactiveElapsed: Math.floor((now() - inactiveStart) / 1000) + "s",
           sessionStatus: sessionStatus?.type ?? "not_in_status",
           hasProgress,
         })
       }
 
-      if (sessionStatus === undefined && Date.now() - inactiveStart >= activeNoProgressTimeoutMs) {
+      if (sessionStatus === undefined && now() - inactiveStart >= activeNoProgressTimeoutMs) {
         timeoutReason = "missing_status_no_progress"
         break
       }
@@ -411,7 +417,7 @@ export async function pollSyncSession(
       (messages.length !== lastObservedMessageCount || currentAssistantId !== lastObservedAssistantId)
     lastObservedMessageCount = messages.length
     lastObservedAssistantId = currentAssistantId
-    if (messageStateChanged) inactiveStart = Date.now()
+    if (messageStateChanged) inactiveStart = now()
 
     const sessionError = getTerminalSessionError(messages)
     if (sessionError) {
