@@ -1,6 +1,7 @@
 import type { FallbackEntry } from "./model-requirements"
 import type { ProviderCache } from "./provider-cache"
 import * as connectedProvidersCache from "./connected-providers-cache"
+import { isAntigravityHistoryFallbackError } from "./antigravity-history-fallback-policy"
 import { classifyRuntimeFallbackError, isTerminalQuotaError } from "./runtime-fallback-error-classifier"
 
 /**
@@ -162,6 +163,9 @@ export function isRetryableModelError(error: ErrorInfo): boolean {
     return false
   }
   if (classifyRuntimeFallbackError(error) === "quota_exceeded") {
+    return true
+  }
+  if (isAntigravityHistoryFallbackError(error)) {
     return true
   }
 

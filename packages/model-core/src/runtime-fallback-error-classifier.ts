@@ -10,6 +10,7 @@ export {
   getRuntimeFallbackStatusCode,
 } from "./runtime-fallback-error-shape"
 
+import { isAntigravityHistoryFallbackError } from "./antigravity-history-fallback-policy"
 import {
   getRuntimeFallbackErrorEvidence,
   getRuntimeFallbackErrorMessage,
@@ -219,6 +220,10 @@ export function isRuntimeFallbackRetryableError(
   }
 
   if (errorType === "missing_api_key" || errorType === "model_not_found" || errorType === "quota_exceeded") {
+    return true
+  }
+
+  if (isAntigravityHistoryFallbackError(error)) {
     return true
   }
 
