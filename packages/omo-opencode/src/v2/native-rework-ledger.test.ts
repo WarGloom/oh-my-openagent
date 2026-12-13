@@ -214,3 +214,53 @@ test.each(["cancelled", "error", "timeout", "timed_out"])(
     }
   },
 )
+
+test("classifies each inbox report once across locations and annotates the owning parent", async () => {
+  const owner = createFakePluginContext({ directory: "/work/owner" })
+  const other = createFakePluginContext({ directory: "/work/other" })
+  const hooks: Hooks = {}
+  bindNativeRework(hooks)
+  const foreignContext = {
+    ...other.context,
+    session: { ...other.context.session, get: owner.context.session.get, context: owner.context.session.context },
+  }
+  const rows: ledger.JevRoutingRecord[] = []
+  const write = spyOn(ledger, "recordJevRouting").mockImplementation(async (row) => { rows.push(row) })
+  const old = process.env.TYPESAFE_API_KEY
+  process.env.TYPESAFE_API_KEY = "fixture-only"
+  const request = spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+    const payload = JSON.parse(String(options?.body))
+    const probabilities = Object.fromEntries(
+      Object.keys(payload.questions.classification.criteria).map((name) => [name, name === "partial" ? 0.9 : 0.02]),
+    )
+    return Response.json({ answers: { classification: { type: "choice", choice: "partial", probabilities } } })
+  })
+  const first = await installNativeRework(owner.context, hooks)
+  const second = await installNativeRework(foreignContext, hooks)
+  try {
+    for (const id of ["msg_one", "msg_two"]) {
+      owner.sessionHistory("ses_parent").push({
+        type: "synthetic", id, text: reportText, time: { created: 3 },
+        metadata: { source: "subagent", childID: "ses_child", state: "completed" },
+      })
+      const event = { type: "session.inbox.delivered", data: { sessionID: "ses_parent", inboxID: id } }
+      owner.emit(event)
+      other.emit(event)
+      const visible = await owner.triggerContext({
+        sessionID: "ses_parent", agent: "build", model: { providerID: "fixture", id: "model" },
+        system: [], options: {}, messages: [{ role: "user", id, content: reportText }],
+      })
+      expect(visible.messages[0]?.content).toContain("Worker report: partly delivered")
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(rows.filter((row) => row.event === "report")).toHaveLength(2)
+  } finally {
+    await first?.dispose()
+    await second?.dispose()
+    request.mockRestore()
+    write.mockRestore()
+    if (old === undefined) delete process.env.TYPESAFE_API_KEY
+    else process.env.TYPESAFE_API_KEY = old
+  }
+})

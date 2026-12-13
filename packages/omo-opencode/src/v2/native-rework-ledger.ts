@@ -221,8 +221,11 @@ export async function installNativeRework(context: V2PluginContext, hooks: Hooks
           continue
         const { sessionID, inboxID } = event.data
         void context.session
-          .context({ sessionID })
-          .then((history) => {
+          .get({ sessionID })
+          .then(async (session) => {
+            if (abort.signal.aborted || session.location.directory !== context.location.directory) return
+            const history = await context.session.context({ sessionID })
+            if (abort.signal.aborted) return
             const message = history.find((entry) => entry.id === inboxID)
             if (message) void handleReport(sessionID, message)
           })
