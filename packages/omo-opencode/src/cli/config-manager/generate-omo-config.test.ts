@@ -180,7 +180,7 @@ describe("generateOmoConfig - model fallback system", () => {
         variant: "medium",
       },
     ])
-    expect(categories["deep-high"].model).toBe("openai/gpt-6.2-astra")
+    expect(categories["deep-high"].model).toBe("openai/gpt-6.3-astra")
     expect(categories["deep-high"].variant).toBe("high")
     expect(categories["deep-high"].fallback_models).toBeUndefined()
     expect(categories["deep-low"].model).toBe("openai/gpt-6.2-sol")

@@ -33,7 +33,7 @@ export const CATEGORY_MODEL_REQUIREMENTS: Record<string, ModelRequirement> = {
   },
   // The three GPT deep lanes run one exact model each (#14155): no older GPT, no Fast tier and no other
   // family behind it. The single rung lists every provider serving that exact id, in preference order;
-  // Copilot does not serve GPT-6.2 and GPT-6.2 Sol is served only on the two OpenAI lanes. A registry
+  // Copilot does not serve GPT-6.3 Astra and GPT-6.2 Sol is served only on the two OpenAI lanes. A registry
   // without the model leaves the lane unavailable instead of resolving another model.
   ultrabrain: {
     requiresAnyModel: true,
