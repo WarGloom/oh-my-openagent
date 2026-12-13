@@ -79,7 +79,7 @@ export function buildDelegateTaskArgsSchema(
       .string()
       .optional()
       .describe(
-        "Default: auto when Jev routing is enabled; omission selects auto unless subagent_type or task_id is supplied. Explicit categories remain available and are observed without changing dispatch. With Jev mode off, category or subagent_type is required.",
+        "Default: auto when Jev routing is enabled; omission selects auto unless subagent_type or task_id is supplied. Explicit categories dispatch without category classification. With Jev mode off, category or subagent_type is required.",
       ),
     model_routing: tool.schema
       .boolean()

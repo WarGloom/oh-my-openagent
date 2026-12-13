@@ -103,7 +103,7 @@ export function createDelegateTaskPresentation(options: DelegateTaskPresentation
     .join("\n")
 
   const description = `Spawn agent task with category-based or direct agent selection.
-${showTierRouting ? `CATEGORY ROUTING: ${routing.mode === "active" ? "auto is the default; Jev selects the category" : `auto dispatches the configured default ${JSON.stringify(routing.default)}; Jev observes`}. Omit category and subagent_type, or use task(category="auto"). Explicit categories dispatch unchanged and record the model's opinion in the background.` : ""}
+${showTierRouting ? `CATEGORY ROUTING: ${routing.mode === "active" ? "auto is the default; Jev selects the category" : `auto dispatches the configured default ${JSON.stringify(routing.default)}; Jev observes`}. Omit category and subagent_type, or use task(category="auto"). Explicit categories dispatch without category classification.` : ""}
 
   ${showTierRouting ? "Default selection: auto. Explicit categories and direct agents remain available." : "You MUST provide EITHER category OR subagent_type. Category routing is unavailable."}
 
