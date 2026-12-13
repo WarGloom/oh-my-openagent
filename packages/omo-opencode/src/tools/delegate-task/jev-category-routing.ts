@@ -27,9 +27,7 @@ export type JevCategoryInput = {
   readonly surface?: "task" | "team" | "codemode"
   readonly configGeneration?: string
   readonly onFallback?: (reason: string, category: string) => void
-  /** Jev's own pick when it differs from an explicit category. The explicit category still runs. */
   readonly observeDecision?: (record: JevDecisionRecord) => void
-  readonly onOpinion?: (opinion: { readonly category: string; readonly probability: number }) => void
 }
 
 export class JevIncompleteInputError extends Error {
@@ -85,19 +83,20 @@ export async function routeCategoryWithJev(input: JevCategoryInput): Promise<str
   input.signal?.throwIfAborted()
   const config = input.config
   const fallback = getCategoryRoutingEligibility(input).validDefault ? config?.default : undefined
-  if (!config || config.mode === "off") return fallback
   const explicit =
     input.orchestratorCategory !== undefined &&
     input.orchestratorCategory !== "auto" &&
     input.orchestratorCategory !== "omitted"
-  const mode = explicit || config.mode === "observe" ? "observe" : "active"
+  if (explicit) return input.orchestratorCategory
+  if (!config || config.mode === "off") return fallback
+  const mode = config.mode === "observe" ? "observe" : "active"
   const decisionId = input.decisionId ?? randomUUID()
   const artifact = selectJevArtifact(config.artifact_id)
   const apiKey = process.env[config.api_key_env]
   const backend = apiKey ? "typesafe" : "zen"
   const model = config.model === "jev-latest" ? MODEL : config.model
   const started = performance.now()
-  let chosen = explicit ? input.orchestratorCategory : fallback
+  let chosen = fallback
   let error: JevDecisionRecord["error"] = "state_error"
   let result: ReturnType<typeof parseJevArtifactResponse> | undefined
   let answeredModel: string | null = null
@@ -109,11 +108,11 @@ export async function routeCategoryWithJev(input: JevCategoryInput): Promise<str
       void warnJevRouting("unknown_artifacts")
       return chosen
     }
-    if (!explicit && !fallback) {
+    if (!fallback) {
       error = "invalid_config"
       return undefined
     }
-    if (input.modelRouting === false && !explicit) {
+    if (input.modelRouting === false) {
       error = "disabled"
       return fallback
     }
@@ -176,10 +175,6 @@ export async function routeCategoryWithJev(input: JevCategoryInput): Promise<str
       return chosen
     }
     error = null
-    if (explicit && selected !== input.orchestratorCategory) {
-      const probability = result.ranking.find((row) => row.category === selected)?.probability
-      if (probability !== undefined) input.onOpinion?.({ category: selected, probability })
-    }
     if (mode === "active") chosen = selected
     return chosen
   } catch (cause) {
@@ -198,7 +193,6 @@ export async function routeCategoryWithJev(input: JevCategoryInput): Promise<str
     return chosen
   } finally {
     if (
-      !explicit &&
       error &&
       fallback &&
       chosen === fallback &&

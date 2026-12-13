@@ -81,16 +81,11 @@ describe("guarded visual routing", () => {
   })
 
   test.each(["writing", "visual-engineering"])(
-    "explicit %s selection retains authority and observed raw judgment",
+    "explicit %s selection retains authority without a classifier request",
     async (orchestratorCategory) => {
       expect(await routeCategoryWithJev({ ...input(), orchestratorCategory })).toBe(orchestratorCategory)
-      expect(records[0]).toMatchObject({
-        chosen_category: orchestratorCategory,
-        mode: "observe",
-        error: "domain_conflict",
-        top1: { category: "visual-engineering" },
-        would_block: true,
-      })
+      expect(records).toEqual([])
+      expect(fetchSpy).not.toHaveBeenCalled()
       expect(fallback).not.toHaveBeenCalled()
     },
   )

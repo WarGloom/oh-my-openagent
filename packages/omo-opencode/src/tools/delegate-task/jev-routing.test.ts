@@ -258,7 +258,7 @@ describe("Jev frozen category routing", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" })
   })
 
-  test.each([undefined, "writing"])(
+  test.each([undefined, "auto"])(
     "parent lookup timeout is bounded for orchestrator category %s",
     async (orchestratorCategory) => {
       const timeoutMs = 100
@@ -284,10 +284,10 @@ describe("Jev frozen category routing", () => {
         await entered.promise
         const timeout = await expire.promise
         timeout()
-        expect(await pending).toBe(orchestratorCategory ?? "unspecified-low")
+        expect(await pending).toBe("unspecified-low")
         expect(fetchSpy).not.toHaveBeenCalled()
         expect(ledgerSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ error: "unavailable", chosen_category: orchestratorCategory ?? "unspecified-low" }),
+          expect.objectContaining({ error: "unavailable", chosen_category: "unspecified-low" }),
         )
       } finally {
         timerSpy.mockRestore()
