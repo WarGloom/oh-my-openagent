@@ -1,4 +1,3 @@
-import { recordJevRouting, type JevDecisionRecord } from "./jev-routing-ledger"
 import type { ModelFallbackInfo } from "../../features/task-toast-manager/types"
 import { getNativeUnavailableModels } from "../../hooks/runtime-fallback/native-controller"
 import type { DelegateTaskArgs } from "./types"
@@ -25,7 +24,6 @@ import { lowerReasoningForModel } from "../../shared/agent-variant"
 import { distributeTaskModels } from "./models-distribution"
 import { selectCategoryTierWithJev } from "./jev-routing"
 import { beginJevDecision, jevConfigGeneration } from "./jev-routing-context"
-import { log } from "../../shared/logger"
 
 function getConfiguredModel(entry: string | { model: string } | undefined): string | undefined {
   return typeof entry === "string" ? entry : entry?.model
@@ -70,9 +68,6 @@ function mergeConfiguredAndRequiredFallbackChains(
   return merged
 }
 
-// 0.8: in 605 recorded explicit delegations Jev disagreed with at least this confidence 36 times (6%).
-const JEV_OPINION_CONFIDENCE = 0.8
-
 export async function resolveCategoryExecution(
   args: DelegateTaskArgs,
   executorCtx: ModelRoutingContext,
@@ -87,94 +82,52 @@ export async function resolveCategoryExecution(
   const enabledCategories = mergeCategories(userCategories)
   const routing = executorCtx.jevRouting
   let routingNotice: string | undefined
-  let routingHint: Promise<string | undefined> | undefined
-  let finishRoutingHint: CategoryResolutionResult["finishRoutingHint"]
-  const decision = routing && routing.mode !== "off" ? beginJevDecision(args) : undefined
-  const jevInput = {
-    brief: args.prompt,
-    description: args.description,
-    directory: executorCtx.directory,
-    onFallback: (reason: string, category: string) => {
-      routingNotice = `Routing: Jev unavailable (${reason}); used default ${category}.`
-    },
-    config: routing,
-    enabledCategories,
-    modelRouting: args.model_routing,
-    signal: executorCtx.abortSignal,
-    decisionId: decision,
-    parentSessionId: executorCtx.jevParentSessionID,
-    surface: executorCtx.jevSurface,
-    configGeneration: jevConfigGeneration(enabledCategories, {
-      userCategories,
-      juniorModel: sisyphusJuniorModel,
-      juniorFallbackModels: resolveSisyphusJuniorOverride(agentOverrides)?.fallback_models,
-    }),
-    resolveDirectory: executorCtx.jevParentSessionID
-      ? async () => {
-          const signal = AbortSignal.any([
-            AbortSignal.timeout(routing?.timeout_ms ?? 2000),
-            ...(executorCtx.abortSignal ? [executorCtx.abortSignal] : []),
-          ])
-          const parent = await Promise.race([
-            client.session.get({ path: { id: executorCtx.jevParentSessionID ?? "" } }),
-            new Promise<never>((_, reject) => {
-              if (signal.aborted) reject(signal.reason)
-              else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-            }),
-          ])
-          if (!parent.data?.directory) throw new RangeError("Parent session directory is unavailable")
-          return parent.data.directory
-        }
-      : undefined,
-    orchestratorCategory: executorCtx.jevOrchestratorCategory ?? args.category,
-  }
   if (args.category === "auto") {
+    const decision = routing && routing.mode !== "off" ? beginJevDecision(args) : undefined
+    const jevInput = {
+      brief: args.prompt,
+      description: args.description,
+      directory: executorCtx.directory,
+      onFallback: (reason: string, category: string) => {
+        routingNotice = `Routing: Jev unavailable (${reason}); used default ${category}.`
+      },
+      config: routing,
+      enabledCategories,
+      modelRouting: args.model_routing,
+      signal: executorCtx.abortSignal,
+      decisionId: decision,
+      parentSessionId: executorCtx.jevParentSessionID,
+      surface: executorCtx.jevSurface,
+      configGeneration: jevConfigGeneration(enabledCategories, {
+        userCategories,
+        juniorModel: sisyphusJuniorModel,
+        juniorFallbackModels: resolveSisyphusJuniorOverride(agentOverrides)?.fallback_models,
+      }),
+      resolveDirectory: executorCtx.jevParentSessionID
+        ? async () => {
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(routing?.timeout_ms ?? 2000),
+              ...(executorCtx.abortSignal ? [executorCtx.abortSignal] : []),
+            ])
+            const parent = await Promise.race([
+              client.session.get({ path: { id: executorCtx.jevParentSessionID ?? "" } }),
+              new Promise<never>((_, reject) => {
+                if (signal.aborted) reject(signal.reason)
+                else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+              }),
+            ])
+            if (!parent.data?.directory) throw new RangeError("Parent session directory is unavailable")
+            return parent.data.directory
+          }
+        : undefined,
+      orchestratorCategory: executorCtx.jevOrchestratorCategory ?? args.category,
+    }
     const selected = await selectCategoryTierWithJev(jevInput)
     executorCtx.abortSignal?.throwIfAborted()
     if (!selected) return categoryResolutionError("Invalid Jev routing default for category auto")
     args.category = selected
-  } else if (decision) {
-    const requested = args.category
-    const hint = Promise.withResolvers<string | undefined>()
-    routingHint = hint.promise
-    let opinion: string | undefined
-    let hintStatus: "delivered" | "missed_budget" | "not_produced" | undefined
-    let pendingDecision: JevDecisionRecord | undefined
-    let expiry: ReturnType<typeof setTimeout> | undefined
-    const logHint = (status: JevDecisionRecord["hint_status"]) => {
-      if (!pendingDecision) return
-      void recordJevRouting({ ...pendingDecision, hint_status: status })
-      pendingDecision = undefined
-      clearTimeout(expiry)
-    }
-    finishRoutingHint = (status) => {
-      hintStatus = status
-      logHint(status)
-    }
-    queueMicrotask(() => {
-      void selectCategoryTierWithJev({
-        ...jevInput,
-        observeDecision: (record) => {
-          pendingDecision = record
-          if (!opinion && !hintStatus) logHint("not_produced")
-          else if (hintStatus) logHint(opinion ? hintStatus : "not_produced")
-          else if (!executorCtx.trackHintDelivery) {
-            expiry = setTimeout(() => logHint("produced"), 30_000)
-            expiry.unref?.()
-          }
-        },
-        onOpinion: ({ category, probability }) => {
-          if (probability >= JEV_OPINION_CONFIDENCE)
-            opinion = `Routing note: Jev rated this brief as "${category}" (${probability.toFixed(2)}); it ran as "${requested}" as requested. Omit category or pass category="auto" unless a rule, skill or roster fixes the category.`
-        },
-      })
-        .catch((error: unknown) => {
-          if (!executorCtx.abortSignal?.aborted)
-            log("[jev-routing] observation failed", { error: error instanceof Error ? error.name : "unknown" })
-        })
-        .finally(() => hint.resolve(opinion))
-    })
   }
+
   const requestedCategoryName = args.category!
   const categoryName =
     enabledCategories[requestedCategoryName] !== undefined
@@ -462,7 +415,5 @@ Available categories: ${categoryNames.join(", ")}`)
     isUnstableAgent,
     fallbackChain: runtimeFallbackChain,
     routingNotice,
-    routingHint,
-    finishRoutingHint,
   }
 }

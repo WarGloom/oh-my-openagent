@@ -290,7 +290,6 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
         abortSignal: ctx.abort,
         jevParentSessionID: ctx.sessionID,
         jevOrchestratorCategory: orchestratorCategory,
-        trackHintDelivery: true,
       }
 
       let agentToUse: string
@@ -302,18 +301,9 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
       let fallbackChain: import("../../shared/model-requirements").FallbackEntry[] | undefined
       let maxPromptTokens: number | undefined
       let routingNotice: string | undefined
-      let routingHint: Promise<string | undefined> | undefined
-      let finishRoutingHint: ((status: "delivered" | "missed_budget" | "not_produced") => void) | undefined
       const withRoutingNotice = async (result: Promise<string>) => {
         const text = await result
-        if (!routingHint) return routingNotice ? `${text}\n${routingNotice}` : text
-        // A foreground child outlasts the observation; a background launch waits for it only briefly.
-        const budget = Promise.withResolvers<null>()
-        const timer = setTimeout(() => budget.resolve(null), Math.min(modelOptions.jevRouting?.timeout_ms ?? 0, 750))
-        const hint = await Promise.race([routingHint, budget.promise])
-        clearTimeout(timer)
-        finishRoutingHint?.(hint === null ? "missed_budget" : hint ? "delivered" : "not_produced")
-        return [text, routingNotice, hint].filter(Boolean).join("\n")
+        return routingNotice ? `${text}\n${routingNotice}` : text
       }
 
       const contentFilterModel = configuredContentFilterModel(delegateTaskArgs.required_model, agentOverrides)
@@ -338,8 +328,6 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
         fallbackChain = resolution.fallbackChain
         maxPromptTokens = resolution.maxPromptTokens
         routingNotice = resolution.routingNotice
-        routingHint = resolution.routingHint
-        finishRoutingHint = resolution.finishRoutingHint
 
         const isRunInBackgroundExplicitlyFalse = isExplicitSyncRun(delegateTaskArgs.run_in_background)
 

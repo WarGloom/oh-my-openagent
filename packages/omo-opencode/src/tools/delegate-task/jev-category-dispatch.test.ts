@@ -24,7 +24,6 @@ import type { ExecutorContext } from "./executor-types"
 import { bindAttemptSession, startAttempt } from "../../features/background-agent/attempt-lifecycle"
 import type { BackgroundTask, LaunchInput } from "../../features/background-agent/types"
 import * as ledger from "./jev-routing-ledger"
-import { installRuntimeFallbackTestClock } from "../../hooks/runtime-fallback/test-timeout-clock.test-support"
 
 describe("Jev task dispatch", () => {
   let root: string
@@ -636,74 +635,69 @@ describe("Jev task dispatch", () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  test("an explicit category dispatches before the pending classifier and records both choices", async () => {
-    const response = Promise.withResolvers<Response>()
-    fetchSpy.mockReturnValue(response.promise)
+  test.each(["quick", "unspecified-low"])("explicit %s dispatches without a Jev request or routing hint", async (category) => {
+    const { options } = setup()
+    const context = unsafeTestValue<ExecutorContext>({ ...options, userCategories: { ...categories, quick: { models: ["example/default"] } } })
+    const result = await resolveCategoryExecution(
+      { category, prompt: "Implement feature", description: "Feature", run_in_background: false, load_skills: [] },
+      context,
+      undefined,
+      undefined,
+    )
+    expect(result.error).toBeUndefined()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test("explicit category dispatch returns without observation or routing hint", async () => {
     const { delegate, ctx, launch } = setup()
+    const result = await delegate.execute(
+      { category: "unspecified-low", prompt: "Implement feature", run_in_background: true, load_skills: [] },
+      ctx,
+    )
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ category: "unspecified-low" }))
+    expect(launch.mock.calls[0]?.[0].decisionId).toBeUndefined()
+    expect(recordSpy.mock.calls.map(([row]) => row.event)).not.toContain("attempt")
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(result).not.toContain("Routing note:")
+  })
+
+  test("explicit category preserves a previously bound decision ID", async () => {
+    const { options } = setup()
+    const args = { category: "unspecified-low", prompt: "work", description: "work", run_in_background: false, load_skills: [], decisionId: "existing-decision" }
+    const result = await resolveCategoryExecution(args, unsafeTestValue<ExecutorContext>(options), undefined, undefined)
+    expect(result.error).toBeUndefined()
+    expect(args.decisionId).toBe("existing-decision")
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test("explicit team member category resolves without a Jev request", async () => {
+    const { options } = setup()
+    const member = await resolveMember(
+      unsafeTestValue({ kind: "category", name: "worker", category: "unspecified-low", prompt: "Implement feature" }),
+      unsafeTestValue<ExecutorContext>(options),
+      "",
+    )
+    expect(member.category).toBe("unspecified-low")
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test("auto with a required model links its attempt to its routing decision", async () => {
+    const { delegate, ctx, launch } = setup("active", true)
     const watched = watchRecords(3)
     try {
       await delegate.execute(
-        { category: "unspecified-low", prompt: "Implement feature", run_in_background: true, load_skills: [] },
+        { category: "auto", required_model: "example/default", prompt: "Review fixture", run_in_background: true, load_skills: [] },
         ctx,
       )
-      expect(launch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          category: "unspecified-low",
-          model: expect.objectContaining({ modelID: "default" }),
-        }),
-      )
-      response.resolve(Response.json(categoryReply()))
       const rows = await watched.promise
-      expect(rows.find((row) => row.event === "decision")).toMatchObject({
-        orchestrator_category: "unspecified-low",
-        chosen_category: "unspecified-low",
-        mode: "observe",
-        top1: { category: "visual-engineering" },
-        error: null,
+      const decision = rows.find((row) => row.event === "decision")
+      expect(decision).toBeDefined()
+      expect(launch.mock.calls[0]?.[0].decisionId).toBe(decision.decision_id)
+      expect(rows.find((row) => row.event === "attempt" && row.child_session_id === "ses_worker")).toMatchObject({
+        decision_id: decision.decision_id,
       })
     } finally {
       watched.close()
-    }
-  })
-
-  test("a routing hint uses the reloaded timeout rather than the startup timeout", async () => {
-    const { options, ctx, launch } = setup()
-    const response = Promise.withResolvers<Response>()
-    const budgetArmed = Promise.withResolvers<void>()
-    fetchSpy.mockReturnValue(response.promise)
-    const clock = installRuntimeFallbackTestClock()
-    const setTimer = globalThis.setTimeout
-    let launched = false
-    const timerSpy = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay, ...args) => {
-      if (launched && (delay === 0 || delay === 700)) budgetArmed.resolve()
-      return setTimer(callback, delay, ...args)
-    })
-    launch.mockImplementation(async (input: LaunchInput) => {
-      const task: BackgroundTask = { ...input, id: "bg_worker", status: "pending" }
-      const attempt = startAttempt(task, input.model)
-      bindAttemptSession(task, attempt.attemptId, "ses_worker", input.model)
-      launched = true
-      return task
-    })
-    const delegate = createDelegateTask(
-      unsafeTestValue({
-        ...options,
-        jevRouting: { ...routing, timeout_ms: 0 },
-        loadCurrentModelConfig: () => ({ agents: {}, categories, jev_routing: { ...routing, timeout_ms: 700 } }),
-      }),
-    )
-    try {
-      const result = delegate.execute(
-        { category: "unspecified-low", prompt: "Implement feature", run_in_background: true, load_skills: [] },
-        ctx,
-      )
-      await budgetArmed.promise
-      await clock.advanceBy(0)
-      response.resolve(Response.json(categoryReply()))
-      expect(await result).toContain('"visual-engineering"')
-    } finally {
-      timerSpy.mockRestore()
-      clock.restore()
     }
   })
 
@@ -738,39 +732,6 @@ describe("Jev task dispatch", () => {
     } finally {
       watched.close()
     }
-  })
-
-  test("an explicit category gets a routing hint only when Jev confidently picks another category", async () => {
-    // given: the classifier rates this brief as visual-engineering with 0.95
-    const { options } = setup()
-    const context = unsafeTestValue<ExecutorContext>(options)
-    const args = { prompt: "Implement feature", description: "Feature", run_in_background: false, load_skills: [] }
-    // when: the orchestrator names another category, then the same one
-    const other = await resolveCategoryExecution(
-      { ...args, category: "unspecified-low" },
-      context,
-      undefined,
-      undefined,
-    )
-    const same = await resolveCategoryExecution(
-      { ...args, category: "visual-engineering" },
-      context,
-      undefined,
-      undefined,
-    )
-    // then: only the disagreement produces a hint, and it names Jev's category
-    expect(await other.routingHint).toContain('"visual-engineering"')
-    expect(await same.routingHint).toBeUndefined()
-    other.finishRoutingHint?.("delivered")
-    const late = await resolveCategoryExecution({ ...args, category: "unspecified-low" }, context, undefined, undefined)
-    late.finishRoutingHint?.("missed_budget")
-    await late.routingHint
-    expect(
-      recordSpy.mock.calls
-        .map(([entry]) => entry)
-        .filter((entry) => entry.event === "decision")
-        .map((entry) => entry.hint_status),
-    ).toEqual(expect.arrayContaining(["delivered", "not_produced", "missed_budget"]))
   })
 
   test("category resolution retains the full cross-provider fallback chain and category team wiring", async () => {
