@@ -286,6 +286,41 @@ async function runShell(script: string, ...args: string[]) {
   return { code, stdout }
 }
 
+const verifyMigrationBackup = installer.match(/^verify_migration_backup\(\) \{\n[\s\S]*?^\}$/m)?.[0]
+
+test("validates migration blobs by hash instead of id", async () => {
+  if (!verifyMigrationBackup) throw new Error("Installer verify_migration_backup missing")
+  const root = await mkdtemp(join(tmpdir(), "install-v2-backup-"))
+  try {
+    const runBackup = (hashFile: "present" | "missing") =>
+      runShell(
+        `
+        tmp=$1
+        evidence=$2
+        mkdir -p "$tmp/blobs" "$evidence/previous"
+        printf 'abc' >"$tmp/blobs/id-file"
+        [[ $3 == present ]] && printf 'abc' >"$tmp/blobs/hash-file"
+        sqlite3 "$tmp/opencode-local.db" "CREATE TABLE blob_v2 (id TEXT, hash TEXT, bytes INTEGER); INSERT INTO blob_v2 VALUES ('id-file', 'hash-file', 3);"
+        fail() { printf '%s\\n' "$*"; exit 1; }
+        migration_tmp=$tmp
+        ${verifyMigrationBackup}
+        verify_migration_backup
+      `,
+        join(root, hashFile),
+        join(root, hashFile + "-evidence"),
+        hashFile,
+      )
+
+    const valid = await runBackup("present")
+    expect(valid.code).toBe(0)
+
+    const missing = await runBackup("missing")
+    expect(missing.code).toBe(1)
+    expect(missing.stdout).toContain("Referenced blob is missing.")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 test("recognizes a shell that runs inside the registered service", async () => {
   if (!underService) throw new Error("Installer runs_under_service missing")
   const check = (pid: string) =>

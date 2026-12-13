@@ -486,7 +486,7 @@ verify_migration_backup() {
 		if [[ -e $tmp/opencode-local.db ]]; then
 			blob_rows=$(sqlite3 -readonly "$tmp/opencode-local.db" "SELECT count(*) FROM blob_v2;") || fail "Cannot inspect blob rows."
 			if [[ $blob_rows =~ ^[1-9][0-9]*$ ]]; then
-				sqlite3 -readonly -separator "|" "$tmp/opencode-local.db" "SELECT id,bytes FROM blob_v2;" >"$tmp/referenced-blobs" || fail "Cannot enumerate referenced blobs."
+				sqlite3 -readonly -separator "|" "$tmp/opencode-local.db" "SELECT hash,bytes FROM blob_v2;" >"$tmp/referenced-blobs" || fail "Cannot enumerate referenced blobs."
 				while IFS="|" read -r blob_path blob_size; do
 					[[ $blob_path =~ ^[a-zA-Z0-9_-]+$ && $blob_size =~ ^[0-9]+$ ]] || fail 'Invalid blob catalog entry.'
 					[[ -f "$tmp/blobs/$blob_path" ]] || fail "Referenced blob is missing."
