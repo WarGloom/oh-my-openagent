@@ -12,15 +12,17 @@ import { MonitorBatcher, type SchedulerDeps, type TimerHandle } from "./batcher"
 import { createMonitorPipeline } from "./pipeline"
 import { spawnMonitoredProcess, type MonitoredProcess } from "./process"
 import { MonitorRingBuffer } from "./ring-buffer"
-import type { MonitorId, MonitorRecord, OutputBatch } from "./types"
+import type { MonitorId, MonitorRecord, OutputBatch, OutputLine } from "./types"
 
 export type MonitorPipeline = ReturnType<typeof createMonitorPipeline>
 export type MonitorPromptClient = PromptDispatchClient & InternalPromptDispatchArgs<PromptAsyncInput>["client"]
 
 export interface MonitorInjector {
-  queueBatch(record: MonitorRecord, batch: OutputBatch): void
+  queueBatch(record: MonitorRecord, batch: OutputBatch, firstRetainedMatch?: () => number): void
   flushMonitor(monitorId: string): Promise<void>
   hasPendingTerminalOutput?(monitorId: string): boolean
+  acknowledgeOutput?(record: MonitorRecord, lines: readonly OutputLine[], terminalObserved: boolean): void
+  discardMonitor?(monitorId: string): void
 }
 
 export interface InternalMonitorState {

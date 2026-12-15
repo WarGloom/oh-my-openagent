@@ -52,6 +52,10 @@ export class MonitorRingBuffer {
     return { ...this.counters }
   }
 
+  firstRetainedMatch(): number {
+    return this.matchedLines[0]?.seq ?? this.counters.lastSequence + 1
+  }
+
   reset(): void {
     this.matchedLines.length = 0
     this.unmatchedLines.length = 0
