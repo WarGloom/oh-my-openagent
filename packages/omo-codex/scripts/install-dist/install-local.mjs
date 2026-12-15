@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// omo-codex-install:9a05f72c42b10a8253e1b68dd558ac3e160806967bab2030a400724023f77480:e93fc010798ca9af3420028f9a6e36b18be724cbb2b33a090b824684cb7e914f
+// omo-codex-install:76552ed0b95f50f82c46883bc39a9acccf3221347e38c7378e6ccc86ad5a60c5:7b013805df1638e4176c7879c06b63df7949cad4c2fcdd0f44dc47c97fe8eccd
 var __esm = (fn, res, err) => () => {
   if (fn)
     try {
@@ -5220,14 +5220,6 @@ function object(shape, params) {
   };
   return new ZodObject(def);
 }
-function looseObject(shape, params) {
-  return new ZodObject({
-    type: "object",
-    shape,
-    catchall: unknown(),
-    ...normalizeParams(params)
-  });
-}
 function union(options, params) {
   return new ZodUnion({
     type: "union",
@@ -6140,7 +6132,6 @@ var init_external = __esm(() => {
 // node_modules/.bun/zod@4.6.7/node_modules/zod/index.js
 var init_zod = __esm(() => {
   init_external();
-  init_external();
 });
 
 // packages/omo-config-core/src/schema/reasoning-vocabulary.ts
@@ -6444,6 +6435,22 @@ var init_github_cli_reminder = __esm(() => {
   OmoGithubCliReminderSettingsSchema = object({
     enabled: boolean2().optional()
   }).strict();
+});
+
+// packages/omo-config-core/src/schema/evidence.ts
+var OmoEvidenceSettingsSchema, POLICY_UNRELIABLE_KINDS;
+var init_evidence = __esm(() => {
+  init_zod();
+  OmoEvidenceSettingsSchema = object({
+    retention_days: number2().int().min(0).optional()
+  }).strict();
+  POLICY_UNRELIABLE_KINDS = new Set([
+    "invalid-value",
+    "parse",
+    "profile",
+    "read",
+    "validation"
+  ]);
 });
 
 // packages/omo-config-core/src/schema/harness.ts
@@ -6926,6 +6933,7 @@ var init_task = __esm(() => {
     provider_concurrency: record(string2(), number2().int().nonnegative()).optional(),
     model_concurrency: record(string2(), number2().int().nonnegative()).optional(),
     max_depth: number2().int().nonnegative().default(1),
+    allowedProviders: array(string2().trim().min(1)).optional(),
     residency_max_children: ResidencyMaxChildrenInputSchema.default(DEFAULT_RESIDENCY_MAX_CHILDREN),
     resident_idle_timeout_ms: number2().int().positive().max(Number.MAX_SAFE_INTEGER).default(900000),
     ttl_ms: number2().int().positive().default(86400000),
@@ -6976,6 +6984,7 @@ var init_task = __esm(() => {
     provider_concurrency: record(string2(), number2().int().nonnegative()).optional(),
     model_concurrency: record(string2(), number2().int().nonnegative()).optional(),
     max_depth: number2().int().nonnegative().optional(),
+    allowedProviders: array(string2().trim().min(1)).optional(),
     residency_max_children: ResidencyMaxChildrenInputSchema.optional(),
     resident_idle_timeout_ms: number2().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     ttl_ms: number2().int().positive().optional(),
@@ -7102,28 +7111,6 @@ var init_provenance = __esm(() => {
   }).strict();
 });
 
-// packages/omo-config-core/src/schema/runtime-fallback.ts
-var RuntimeFallbackConfigSchema, RuntimeFallbackSettingSchema;
-var init_runtime_fallback = __esm(() => {
-  init_zod();
-  RuntimeFallbackConfigSchema = object({
-    enabled: boolean2().optional(),
-    retry_on_errors: array(number2()).optional(),
-    max_fallback_attempts: number2().min(1).max(20).optional(),
-    cooldown_seconds: number2().min(0).optional(),
-    timeout_seconds: number2().min(0).optional(),
-    first_progress_timeout_seconds: number2().min(0).optional(),
-    model_timeouts: record(string2().regex(/^[^/]+\/.+$/), number2().min(0)).optional(),
-    provider_timeouts: record(string2().regex(/^[^/]+$/), number2().min(0)).optional(),
-    stall_timeout_seconds: number2().min(0).optional(),
-    hard_timeout_seconds: number2().min(0).optional(),
-    first_prompt_timeout_seconds: number2().min(0).optional(),
-    notify_on_fallback: boolean2().optional(),
-    restore_primary_after_cooldown: boolean2().optional()
-  });
-  RuntimeFallbackSettingSchema = union([boolean2(), RuntimeFallbackConfigSchema]);
-});
-
 // packages/omo-config-core/src/schema/session-wake.ts
 var OmoSessionWakeSettingsSchema;
 var init_session_wake = __esm(() => {
@@ -7158,6 +7145,7 @@ var init_config = __esm(() => {
   init_git_master();
   init_keyword_detector();
   init_github_cli_reminder();
+  init_evidence();
   init_memory();
   init_model_catalog();
   init_model_pad();
@@ -7169,12 +7157,9 @@ var init_config = __esm(() => {
   init_device_service();
   init_format_on_mutation();
   init_provenance();
-  init_runtime_fallback();
   init_session_wake();
   init_operator_alerts();
-  OmoOpenCodeHarnessConfigSchema = looseObject({
-    runtime_fallback: RuntimeFallbackSettingSchema.optional()
-  });
+  OmoOpenCodeHarnessConfigSchema = record(string2(), unknown());
   OmoDisabledSkillsSchema = array(string2());
   OmoEnabledSkillsSchema = array(string2());
   OmoExcludedModelsSchema = array(string2());
@@ -7201,6 +7186,7 @@ var init_config = __esm(() => {
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional()
   }).strict();
   OmoConfigProfileSchema = object({
@@ -7226,6 +7212,7 @@ var init_config = __esm(() => {
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
     "[opencode]": OmoOpenCodeHarnessConfigSchema.optional(),
     "[native]": OmoTypedHarnessConfigSchema.optional(),
@@ -7256,6 +7243,7 @@ var init_config = __esm(() => {
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
     "[opencode]": OmoOpenCodeHarnessConfigSchema.optional(),
     "[native]": OmoTypedHarnessConfigSchema.optional(),
@@ -7289,6 +7277,7 @@ var init_config = __esm(() => {
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
     "[opencode]": OmoOpenCodeHarnessConfigSchema.optional(),
     "[native]": OmoTypedHarnessConfigSchema.optional(),
@@ -7318,7 +7307,7 @@ function canonicalizeCategoriesRecord(categories, path, renames) {
       result[name] = definition;
       continue;
     }
-    const dropped = Object.hasOwn(categories, canonical);
+    const dropped = Object.hasOwn(categories, canonical) || Object.hasOwn(result, canonical);
     renames.push({ canonical, dropped, legacy: name, path: joinPath(path, name) });
     if (!dropped)
       result[canonical] = definition;
@@ -7356,7 +7345,10 @@ function canonicalizeLegacyCategoryNames(document) {
 }
 var LEGACY_CATEGORY_NAME_ALIASES;
 var init_legacy_category_names = __esm(() => {
-  LEGACY_CATEGORY_NAME_ALIASES = { deep: "deep-low" };
+  LEGACY_CATEGORY_NAME_ALIASES = {
+    "deep-low": "deep",
+    "deep-high": "deep"
+  };
 });
 
 // packages/omo-config-core/src/schema/legacy-harness-names.ts
@@ -7421,6 +7413,7 @@ var init_schema = __esm(() => {
   init_harness();
   init_keyword_detector();
   init_github_cli_reminder();
+  init_evidence();
   init_legacy_category_names();
   init_legacy_harness_names();
   init_memory();
@@ -7429,7 +7422,6 @@ var init_schema = __esm(() => {
   init_model_profile();
   init_model_ref();
   init_provenance();
-  init_runtime_fallback();
   init_session_wake();
   init_operator_alerts();
   init_side_panel();
@@ -7438,52 +7430,6 @@ var init_schema = __esm(() => {
   init_telemetry();
   init_device_service();
   init_computer();
-});
-
-// packages/omo-config-core/src/loader/account-home.ts
-import { readFileSync as readFileSync2 } from "node:fs";
-import { userInfo } from "node:os";
-function parsePasswdHome(passwd, uid) {
-  for (const line of passwd.split(/\r?\n/)) {
-    const fields = line.split(":");
-    if (fields.length >= 7 && fields[2] === String(uid) && fields[5])
-      return fields[5];
-  }
-  return;
-}
-function selectAccountHome(options) {
-  try {
-    if (options.platform !== "win32" && options.getuid !== undefined) {
-      const home = parsePasswdHome(options.readPasswd(), options.getuid());
-      if (home !== undefined)
-        return home;
-    }
-  } catch {}
-  return options.fallbackHome();
-}
-function readAccountHome() {
-  try {
-    return userInfo().homedir;
-  } catch {
-    try {
-      return userHomeDir({});
-    } catch {
-      return process.env.HOME ?? process.env.USERPROFILE ?? ".";
-    }
-  }
-}
-function resolveAccountHomeDir() {
-  return ACCOUNT_HOME;
-}
-var ACCOUNT_HOME;
-var init_account_home = __esm(() => {
-  init_home_directory();
-  ACCOUNT_HOME = selectAccountHome({
-    readPasswd: () => readFileSync2("/etc/passwd", "utf8"),
-    getuid: process.getuid,
-    platform: process.platform,
-    fallbackHome: readAccountHome
-  });
 });
 
 // node_modules/.bun/jsonc-parser@3.3.1/node_modules/jsonc-parser/lib/esm/impl/scanner.js
@@ -8374,13 +8320,13 @@ var init_jsonc_parse = __esm(() => {
 });
 
 // packages/omo-config-core/src/loader/types.ts
-import { existsSync as existsSync3, lstatSync, readFileSync as readFileSync3, realpathSync as realpathSync2 } from "node:fs";
+import { existsSync as existsSync3, lstatSync, readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
 var MERGED_OMO_CONFIG_PATH = "(merged omo config)", DEFAULT_READ_FILE_SYSTEM;
 var init_types = __esm(() => {
   DEFAULT_READ_FILE_SYSTEM = {
     existsSync: existsSync3,
     lstatSync,
-    readFileSync: readFileSync3,
+    readFileSync: readFileSync2,
     realpathSync: realpathSync2
   };
 });
@@ -8476,6 +8422,27 @@ function scopesOf(config, harness) {
 }
 function collectExcludedModels(options) {
   return collectUnionedList("exclude_models", options);
+}
+function collectAllowedProviders(options) {
+  let allowed;
+  for (const layer of options.layers) {
+    const config = toRecord(layer.config);
+    if (config === undefined)
+      continue;
+    const profile = options.profile === undefined ? undefined : toRecord(toRecord(config["profiles"])?.[options.profile]);
+    for (const scope of [
+      ...scopesOf(config, options.harness),
+      ...profile === undefined ? [] : scopesOf(profile, options.harness)
+    ]) {
+      const task = toRecord(scope?.["task"]);
+      if (task === undefined || !("allowedProviders" in task))
+        continue;
+      const value = task["allowedProviders"];
+      const names = Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry.trim() !== "") ? value.map((entry) => entry.trim()) : [];
+      allowed = allowed === undefined ? [...new Set(names)] : allowed.filter((name) => names.includes(name));
+    }
+  }
+  return allowed;
 }
 function collectUnionedList(key, options) {
   const names = new Set;
@@ -8750,16 +8717,28 @@ function toRecord2(value) {
   return record;
 }
 function validateConfigLayer(path, data) {
-  const sanitized = sanitizeUnsafeKeys(data);
+  const unsafeSanitized = sanitizeUnsafeKeys(data);
+  const allowlists = denyMalformedAllowlists(unsafeSanitized.value);
+  const sanitized = { ...unsafeSanitized, value: allowlists.value };
   const record = toRecord2(sanitized.value);
   const unsafeIssuePaths = sanitized.issues.flatMap((issue) => issue.keys.map((key) => [...issue.path, key].join(".")));
-  const unsafeDiagnostics = unsafeIssuePaths.length === 0 ? [] : [
-    {
-      kind: "unknown-keys",
-      message: `Ignored unknown keys in ${path}: ${unsafeIssuePaths.join(", ")}`,
-      path,
-      issuePaths: unsafeIssuePaths
-    }
+  const unsafeDiagnostics = [
+    ...unsafeIssuePaths.length === 0 ? [] : [
+      {
+        kind: "unknown-keys",
+        message: `Ignored unknown keys in ${path}: ${unsafeIssuePaths.join(", ")}`,
+        path,
+        issuePaths: unsafeIssuePaths
+      }
+    ],
+    ...allowlists.issuePaths.length === 0 ? [] : [
+      {
+        kind: "validation",
+        message: `Invalid omo config at ${path}: ${allowlists.issuePaths.join(", ")} must be a list of provider ids; it allows no provider until fixed`,
+        path,
+        issuePaths: allowlists.issuePaths
+      }
+    ]
   ];
   const validation = OmoConfigLayerSchema.safeParse(sanitized.value);
   if (validation.success) {
@@ -8802,10 +8781,32 @@ function validateConfigLayer(path, data) {
     value: pruned.config
   };
 }
+function denyMalformedAllowlists(value) {
+  const issuePaths = [];
+  const visit = (node, at) => {
+    if (!isRecord9(node))
+      return node;
+    const next = { ...node };
+    const task = next["task"];
+    if (isRecord9(task) && Object.hasOwn(task, "allowedProviders") && !isProviderList(task["allowedProviders"])) {
+      next["task"] = { ...task, allowedProviders: [] };
+      issuePaths.push([...at, "task", "allowedProviders"].join("."));
+    }
+    for (const [key, child] of Object.entries(next)) {
+      if (key === "profiles" && isRecord9(child)) {
+        next[key] = Object.fromEntries(Object.entries(child).map(([name, profile]) => [name, visit(profile, [...at, key, name])]));
+      } else if (key.startsWith("[") && key.endsWith("]")) {
+        next[key] = visit(child, [...at, key]);
+      }
+    }
+    return next;
+  };
+  return { value: visit(value, []), issuePaths };
+}
 var RETIRED_SECTION_DIGESTS, HARNESS_BLOCKS, validateLayerRecord = (record) => {
   const parsed = OmoConfigLayerSchema.safeParse(record);
   return parsed.success ? { success: true } : { success: false, issues: parsed.error.issues };
-};
+}, isProviderList = (value) => Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry.trim() !== "");
 var init_layer_validation = __esm(() => {
   init_schema();
   init_merge();
@@ -8823,6 +8824,7 @@ function toPosixPath2(path) {
 var init_posix_path = () => {};
 
 // packages/omo-config-core/src/loader/paths.ts
+import { userInfo } from "node:os";
 import { dirname as dirname8, join as join21, posix, resolve as resolve9 } from "node:path";
 function resolveHomeDir(env = process.env) {
   const homeDir = env.HOME ?? env.USERPROFILE ?? process.cwd();
@@ -8908,10 +8910,9 @@ function resolveOmoConfigPaths(options) {
 var MAX_PROJECT_CONFIG_DIRECTORY_DEPTH = 256, ACCOUNT_HOME_DIR;
 var init_paths = __esm(() => {
   init_posix_path();
-  init_account_home();
   init_agent_dir_only();
   init_types();
-  ACCOUNT_HOME_DIR = resolveAccountHomeDir();
+  ACCOUNT_HOME_DIR = userInfo().homedir;
 });
 
 // packages/omo-config-core/src/loader/resolution.ts
@@ -9103,7 +9104,18 @@ function loadOmoConfig(options = {}) {
     ...options.harness === undefined ? {} : { harness: options.harness },
     ...resolved.profile === undefined ? {} : { profile: resolved.profile }
   });
-  const withExcludedModels = (config) => excludeModels.length === 0 ? config : { ...config, exclude_models: [...excludeModels] };
+  const allowedProviders = collectAllowedProviders({
+    layers,
+    ...options.harness === undefined ? {} : { harness: options.harness },
+    ...resolved.profile === undefined ? {} : { profile: resolved.profile }
+  });
+  const withExcludedModels = (config) => {
+    const excluded = excludeModels.length === 0 ? config : { ...config, exclude_models: [...excludeModels] };
+    return allowedProviders === undefined ? excluded : {
+      ...excluded,
+      task: { ...excluded.task ?? resolveOmoTaskSettings({}), allowedProviders: [...allowedProviders] }
+    };
+  };
   if (finalConfig.success) {
     return {
       config: withExcludedModels(stripResolutionControlKeys(finalConfig.data)),
@@ -9131,7 +9143,7 @@ function loadOmoConfig(options = {}) {
     };
   }
   return {
-    config: stripResolutionControlKeys(OmoConfigSchema.parse(DEFAULT_RAW_CONFIG)),
+    config: withExcludedModels(stripResolutionControlKeys(OmoConfigSchema.parse(DEFAULT_RAW_CONFIG))),
     diagnostics: [
       ...diagnostics,
       ...resolved.diagnostics,
@@ -9188,7 +9200,6 @@ var init_telemetry_switch = __esm(() => {
 
 // packages/omo-config-core/src/loader/index.ts
 var init_loader2 = __esm(() => {
-  init_account_home();
   init_agent_dir_only();
   init_diagnostic_lines();
   init_disabled_skills();
@@ -9218,7 +9229,7 @@ import {
   existsSync as existsSync4,
   lstatSync as lstatSync2,
   mkdirSync,
-  readFileSync as readFileSync4,
+  readFileSync as readFileSync3,
   readdirSync,
   renameSync,
   unlinkSync,
@@ -9231,7 +9242,7 @@ var init_types2 = __esm(() => {
     existsSync: existsSync4,
     lstatSync: lstatSync2,
     mkdirSync,
-    readFileSync: readFileSync4,
+    readFileSync: readFileSync3,
     readdirSync,
     renameSync,
     unlinkSync,
@@ -9423,9 +9434,9 @@ var init_atomic_write = __esm(() => {
 
 // packages/telemetry-core/src/day-claim.ts
 import { closeSync as closeSync2, mkdirSync as mkdirSync3, openSync as openSync2, readdirSync as readdirSync2, rmSync as rmSync2 } from "node:fs";
-import { join as join38 } from "node:path";
+import { join as join39 } from "node:path";
 function getTelemetryDayClaimFilePath(stateDir, dayUTC) {
-  return join38(stateDir, `${CLAIM_PREFIX}${dayUTC}${CLAIM_SUFFIX}`);
+  return join39(stateDir, `${CLAIM_PREFIX}${dayUTC}${CLAIM_SUFFIX}`);
 }
 function claimUtcDay(stateDir, dayUTC) {
   try {
@@ -9451,7 +9462,7 @@ function pruneSupersededClaims(stateDir, dayUTC) {
     if (!entry.startsWith(CLAIM_PREFIX) || !entry.endsWith(CLAIM_SUFFIX))
       continue;
     try {
-      rmSync2(join38(stateDir, entry), { force: true });
+      rmSync2(join39(stateDir, entry), { force: true });
     } catch {}
   }
 }
@@ -9459,21 +9470,21 @@ var CLAIM_PREFIX = "daily-active.", CLAIM_SUFFIX = ".claim";
 var init_day_claim = () => {};
 
 // packages/telemetry-core/src/activity-state.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync5 } from "node:fs";
-import { basename as basename6, join as join39 } from "node:path";
+import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync4 } from "node:fs";
+import { basename as basename6, join as join40 } from "node:path";
 function resolveTelemetryStateDir(product, options = {}) {
   const dataDir = resolveXdgDataDir(product.cacheDirName, {
     env: options.env,
     osProvider: options.osProvider
   });
-  const xdgStateDir = options.env?.XDG_DATA_HOME === undefined ? undefined : join39(options.env.XDG_DATA_HOME, product.cacheDirName);
+  const xdgStateDir = options.env?.XDG_DATA_HOME === undefined ? undefined : join40(options.env.XDG_DATA_HOME, product.cacheDirName);
   if (dataDir === xdgStateDir || xdgStateDir === undefined && basename6(dataDir) === product.cacheDirName) {
     return dataDir;
   }
-  return join39(dataDir, product.cacheDirName);
+  return join40(dataDir, product.cacheDirName);
 }
 function getTelemetryActivityStateFilePath(stateDir) {
-  return join39(stateDir, POSTHOG_ACTIVITY_STATE_FILE);
+  return join40(stateDir, POSTHOG_ACTIVITY_STATE_FILE);
 }
 function getDailyActiveCaptureState(input) {
   const dayUTC = getUtcDayString(input.now ?? new Date);
@@ -9510,7 +9521,7 @@ function readPostHogActivityState(stateDir, diagnostics) {
     return {};
   }
   try {
-    const stateContent = readFileSync5(stateFilePath, "utf-8");
+    const stateContent = readFileSync4(stateFilePath, "utf-8");
     const stateJson = JSON.parse(stateContent);
     if (!isPostHogActivityState(stateJson)) {
       return {};
@@ -9553,10 +9564,10 @@ var init_activity_state = __esm(() => {
 var init_consent_gated_fetch = () => {};
 
 // packages/telemetry-core/src/diagnostics.ts
-import { appendFileSync, existsSync as existsSync7, mkdirSync as mkdirSync5, readFileSync as readFileSync6 } from "node:fs";
-import { join as join40 } from "node:path";
+import { appendFileSync, existsSync as existsSync7, mkdirSync as mkdirSync5, readFileSync as readFileSync5 } from "node:fs";
+import { join as join41 } from "node:path";
 function getTelemetryDiagnosticsFilePath(diagnosticsDir) {
-  return join40(diagnosticsDir, DIAGNOSTICS_FILE_NAME);
+  return join41(diagnosticsDir, DIAGNOSTICS_FILE_NAME);
 }
 function writeTelemetryDiagnostic(input, options) {
   const now = options.now ?? new Date;
@@ -9579,7 +9590,7 @@ function cleanupTelemetryDiagnostics(options) {
   }
   try {
     const cutoffMs = (options.now ?? new Date).getTime() - DIAGNOSTICS_RETENTION_MS;
-    const retainedLines = trimToMaxBytes(readFileSync6(diagnosticsFilePath, "utf-8").split(`
+    const retainedLines = trimToMaxBytes(readFileSync5(diagnosticsFilePath, "utf-8").split(`
 `).filter((line) => shouldRetainLine(line, cutoffMs)));
     writeFileAtomically(diagnosticsFilePath, retainedLines.length === 0 ? "" : `${retainedLines.join(`
 `)}
@@ -19388,10 +19399,10 @@ var init_events = () => {};
 
 // packages/telemetry-core/src/install-id.ts
 import { createHash as createHash5, randomBytes } from "node:crypto";
-import { mkdirSync as mkdirSync6, readFileSync as readFileSync7, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname12, join as join41 } from "node:path";
+import { mkdirSync as mkdirSync6, readFileSync as readFileSync6, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname12, join as join42 } from "node:path";
 function getTelemetryInstallDistinctId(stateDir) {
-  return createHash5("sha256").update(readOrCreateInstallId(join41(stateDir, TELEMETRY_INSTALL_ID_FILE_NAME))).digest("hex");
+  return createHash5("sha256").update(readOrCreateInstallId(join42(stateDir, TELEMETRY_INSTALL_ID_FILE_NAME))).digest("hex");
 }
 function readOrCreateInstallId(path) {
   const persisted = readInstallId(path);
@@ -19423,7 +19434,7 @@ function readOrCreateInstallId(path) {
 }
 function readInstallId(path) {
   try {
-    const value = readFileSync7(path, "utf8").trim();
+    const value = readFileSync6(path, "utf8").trim();
     return INSTALL_ID_PATTERN.test(value) ? value : undefined;
   } catch {
     return;
@@ -19477,7 +19488,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "@oh-my-opencode/omo-codex",
-    version: "5.1.110",
+    version: "5.1.127",
     type: "module",
     private: true,
     description: "Codex harness adapter for oh-my-openagent. Vendored Codex plugin namespace (omo) + TypeScript installer + telemetry.",
@@ -19683,8 +19694,8 @@ var init_telemetry2 = __esm(() => {
 });
 
 // packages/omo-codex/src/install/install-local-cli.ts
-import { readFile as readFile26 } from "node:fs/promises";
-import { dirname as dirname14, join as join46, resolve as resolve13 } from "node:path";
+import { readFile as readFile27 } from "node:fs/promises";
+import { dirname as dirname14, join as join47, resolve as resolve13 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/telemetry-core/src/install-disclosure.ts
@@ -19966,7 +19977,7 @@ var defaultRunCommand = async (command, args, options) => {
 
 // packages/omo-codex/src/install/install-codex.ts
 init_home_directory();
-import { join as join42, resolve as resolve12 } from "node:path";
+import { join as join43, resolve as resolve12 } from "node:path";
 import { existsSync as existsSync8 } from "node:fs";
 
 // packages/omo-codex/src/install/codex-cache-bins.ts
@@ -24678,13 +24689,85 @@ async function removeGitBashHooksOffWindows(input) {
 `);
 }
 
+// packages/omo-codex/src/install/codex-windows-powershell.ts
+import { realpathSync as realpathSync3, statSync } from "node:fs";
+import { readFile as readFile25, writeFile as writeFile14 } from "node:fs/promises";
+import { join as join36 } from "node:path";
+var SHIPPED_WINDOWS_POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+var PLAIN_WINDOWS_ROOT = /^[A-Za-z]:(?:\\[A-Za-z0-9_.-]+)+$/;
+var diskFacts = {
+  isFile: (path) => {
+    try {
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  },
+  realpath: (path) => realpathSync3.native(path)
+};
+function windowsPowerShellPath(env, facts = diskFacts) {
+  for (const name of ["systemroot", "windir"]) {
+    const value = Object.entries(env).find(([key]) => key.toLowerCase() === name)?.[1]?.replace(/\\+$/, "");
+    if (value === undefined || !PLAIN_WINDOWS_ROOT.test(value) || value.split("\\").includes(".."))
+      continue;
+    const system32 = `${value}\\System32`;
+    const candidate = `${system32}\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    if (!facts.isFile(candidate))
+      continue;
+    try {
+      const real = facts.realpath(candidate).toLowerCase();
+      const realSystem32 = facts.realpath(system32).toLowerCase();
+      if (real.startsWith(`${realSystem32}\\`))
+        return candidate;
+    } catch {
+      continue;
+    }
+  }
+  return SHIPPED_WINDOWS_POWERSHELL;
+}
+async function pinWindowsPowerShellInHooks(input) {
+  if (input.platform !== "win32")
+    return;
+  const powershell = windowsPowerShellPath(input.env, input.facts);
+  if (powershell.toLowerCase() === SHIPPED_WINDOWS_POWERSHELL.toLowerCase())
+    return;
+  const manifest = JSON.parse(await readFile25(join36(input.pluginRoot, ".codex-plugin", "plugin.json"), "utf8"));
+  if (!isPlainRecord(manifest))
+    return;
+  const hookPaths = typeof manifest.hooks === "string" ? [manifest.hooks] : Array.isArray(manifest.hooks) ? manifest.hooks : [];
+  for (const hookPath of hookPaths) {
+    if (typeof hookPath !== "string")
+      continue;
+    const path = join36(input.pluginRoot, hookPath);
+    const hooks = JSON.parse(await readFile25(path, "utf8"));
+    if (rerootLaunchers(hooks, powershell))
+      await writeFile14(path, `${JSON.stringify(hooks, null, "\t")}
+`);
+  }
+}
+function rerootLaunchers(value, powershell) {
+  if (Array.isArray(value))
+    return value.map((entry) => rerootLaunchers(entry, powershell)).includes(true);
+  if (!isPlainRecord(value))
+    return false;
+  let changed = false;
+  const line = value.commandWindows;
+  if (value.type === "command" && typeof line === "string" && line.startsWith(`${SHIPPED_WINDOWS_POWERSHELL} `)) {
+    value.commandWindows = `${powershell}${line.slice(SHIPPED_WINDOWS_POWERSHELL.length)}`;
+    changed = true;
+  }
+  for (const entry of Object.values(value))
+    changed = rerootLaunchers(entry, powershell) || changed;
+  return changed;
+}
+
 // packages/omo-codex/src/install/install-ast-grep-sg.ts
-import { join as join37 } from "node:path";
+import { join as join38 } from "node:path";
 
 // packages/utils/src/ast-grep/install-script.ts
 import { spawn as spawn2 } from "node:child_process";
 import { existsSync as existsSync5 } from "node:fs";
-import { join as join36 } from "node:path";
+import { join as join37 } from "node:path";
 
 // packages/utils/src/ast-grep/sg-manifest.ts
 function normalizeRuntimePlatform(platform = process.platform) {
@@ -24706,7 +24789,7 @@ var AST_GREP_BIN_DIR_ENV_KEY = "OMO_AST_GREP_BIN_DIR";
 var KILL_GRACE_MS = 1000;
 var AST_GREP_INSTALL_TIMEOUT_MS = 30000;
 function astGrepRuntimeDir(baseDir, platform = process.platform, arch = process.arch) {
-  return join36(baseDir, "runtime", "ast-grep", runtimeSlug(platform, arch));
+  return join37(baseDir, "runtime", "ast-grep", runtimeSlug(platform, arch));
 }
 function isMissingExecutable(error) {
   if (!("code" in error))
@@ -24744,7 +24827,7 @@ function defaultSpawnProcess(command, args, options) {
   };
 }
 function scriptPathForPlatform(skillDir, platform) {
-  return join36(skillDir, platform === "win32" ? "install.ps1" : "install.sh");
+  return join37(skillDir, platform === "win32" ? "install.ps1" : "install.sh");
 }
 function invocationsForPlatform(scriptPath, platform) {
   if (platform !== "win32")
@@ -24839,7 +24922,7 @@ async function installAstGrepForCodex(options) {
     return;
   const platform = options.platform ?? process.platform;
   const targetDir = astGrepRuntimeDir(options.codexHome, platform, options.arch ?? process.arch);
-  const skillDir = join37(plugin.path, "skills", "ast-grep");
+  const skillDir = join38(plugin.path, "skills", "ast-grep");
   const installer = options.installer ?? runAstGrepSkillInstall;
   try {
     const result = await installer({ platform, skillDir, targetDir });
@@ -24877,7 +24960,7 @@ async function runCodexInstaller(options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const repoRoot = resolve12(options.repoRoot ?? findRepoRoot({ importerDir: import.meta.dir, env }));
-  const codexHome = resolve12(options.codexHome ?? env.CODEX_HOME ?? join42(userHomeDir(), ".codex"));
+  const codexHome = resolve12(options.codexHome ?? env.CODEX_HOME ?? join43(userHomeDir(), ".codex"));
   const projectDirectory = resolve12(options.projectDirectory ?? env.OMO_CODEX_PROJECT ?? process.cwd());
   const binDir = resolveCodexInstallerBinDir({ binDir: options.binDir, codexHome, env });
   const runCommand = options.runCommand ?? defaultRunCommand;
@@ -24894,9 +24977,9 @@ async function runCodexInstaller(options = {}) {
   if (!gitBashResolution.found) {
     throw new Error(gitBashResolution.installHint);
   }
-  const codexPackageRoot = join42(repoRoot, "packages", "omo-codex");
+  const codexPackageRoot = join43(repoRoot, "packages", "omo-codex");
   const marketplace = await readMarketplace(repoRoot, {
-    marketplacePath: join42(codexPackageRoot, "marketplace.json")
+    marketplacePath: join43(codexPackageRoot, "marketplace.json")
   });
   const distributionManifest = await readDistributionManifest(repoRoot, env);
   const installed = [];
@@ -24931,6 +25014,12 @@ async function runCodexInstaller(options = {}) {
       await writeLazyCodexInstallSnapshot({ pluginRoot: plugin.path, distributionManifest });
       await writeInstalledCodexBinDir({ pluginRoot: plugin.path, binDir });
       await removeGitBashHooksOffWindows({ platform, pluginRoot: plugin.path });
+      await pinWindowsPowerShellInHooks({
+        env,
+        platform,
+        pluginRoot: plugin.path,
+        ...options.windowsPathFacts === undefined ? {} : { facts: options.windowsPathFacts }
+      });
     }
     const links = await linkCachedPluginBins({ binDir, pluginRoot: plugin.path, platform });
     for (const link of links) {
@@ -24941,7 +25030,7 @@ async function runCodexInstaller(options = {}) {
       if (runtimeLink !== null)
         log(`Linked ${runtimeLink.name} -> ${runtimeLink.target}`);
       else
-        log(`Warning: skipped the omo-agent-toolkit runtime wrapper because ${join42(repoRoot, "dist", "cli", "index.js")} is missing; omo-agent-toolkit ulw-loop commands will be unavailable until a package shipping dist/cli is installed`);
+        log(`Warning: skipped the omo-agent-toolkit runtime wrapper because ${join43(repoRoot, "dist", "cli", "index.js")} is missing; omo-agent-toolkit ulw-loop commands will be unavailable until a package shipping dist/cli is installed`);
     }
     pluginSources.push({ name: entry.name, sourcePath });
     installed.push(plugin);
@@ -24991,13 +25080,13 @@ async function runCodexInstaller(options = {}) {
       continue;
     log(`Warning: deferred legacy Codex LSP daemon cleanup for v${cleanup.version}: ${cleanup.reason}`);
   }
-  const marketplaceRoot = join42(codexHome, "plugins", "cache", marketplace.name);
+  const marketplaceRoot = join43(codexHome, "plugins", "cache", marketplace.name);
   await writeCachedMarketplaceManifest({
     marketplaceName: marketplace.name,
     marketplaceRoot,
     plugins: installed
   });
-  const configPath = join42(codexHome, "config.toml");
+  const configPath = join43(codexHome, "config.toml");
   await updateCodexConfig({
     configPath,
     repoRoot: codexPackageRoot,
@@ -25044,7 +25133,7 @@ function findRepoRootFromImporter(importerDir) {
     if (isRepoRootWithCodexPlugin(current))
       return current;
     for (const packageName of CODEX_PLUGIN_CARRIER_PACKAGES) {
-      for (const packageRoot of [join42(current, "node_modules", packageName), join42(current, packageName)]) {
+      for (const packageRoot of [join43(current, "node_modules", packageName), join43(current, packageName)]) {
         if (isRepoRootWithCodexPlugin(packageRoot))
           return packageRoot;
       }
@@ -25063,7 +25152,7 @@ function findRepoRoot(input) {
   return findRepoRootFromImporter(input.importerDir);
 }
 function isRepoRootWithCodexPlugin(repoRoot) {
-  return existsSync8(join42(repoRoot, "packages", "omo-codex", "plugin", ".codex-plugin", "plugin.json"));
+  return existsSync8(join43(repoRoot, "packages", "omo-codex", "plugin", ".codex-plugin", "plugin.json"));
 }
 function codexMarketplaceSource(marketplaceRoot) {
   return { sourceType: "local", source: marketplaceRoot };
@@ -25367,13 +25456,13 @@ function shellQuote(value) {
 
 // packages/omo-codex/src/install/lazycodex-manual-update.ts
 import { spawn as spawn3, spawnSync as spawnSync2 } from "node:child_process";
-import { readFileSync as readFileSync8 } from "node:fs";
-import { dirname as dirname13, join as join44 } from "node:path";
+import { readFileSync as readFileSync7 } from "node:fs";
+import { dirname as dirname13, join as join45 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 // packages/omo-codex/src/install/lazycodex-bun-global-paths.ts
-import { join as join43 } from "node:path";
+import { join as join44 } from "node:path";
 function isBunGlobalEntrypointPath(invokedPath, env) {
   if (typeof invokedPath !== "string" || invokedPath.trim().length === 0)
     return false;
@@ -25384,8 +25473,8 @@ function resolveBunGlobalRoots(env) {
   const bunInstallRoot = env.BUN_INSTALL?.trim();
   const homeRoot = env.HOME?.trim();
   return [
-    ...bunInstallRoot ? [join43(bunInstallRoot, "bin"), join43(bunInstallRoot, "install", "global", "node_modules")] : [],
-    ...homeRoot ? [join43(homeRoot, ".bun", "bin"), join43(homeRoot, ".bun", "install", "global", "node_modules")] : []
+    ...bunInstallRoot ? [join44(bunInstallRoot, "bin"), join44(bunInstallRoot, "install", "global", "node_modules")] : [],
+    ...homeRoot ? [join44(homeRoot, ".bun", "bin"), join44(homeRoot, ".bun", "install", "global", "node_modules")] : []
   ].map(normalizePathForPrefix);
 }
 function normalizePathForPrefix(path) {
@@ -25488,7 +25577,7 @@ function resolveCurrentVersion(env) {
   if (env.LAZYCODEX_CURRENT_VERSION?.trim())
     return env.LAZYCODEX_CURRENT_VERSION.trim();
   const pluginRoot = dirname13(dirname13(fileURLToPath(import.meta.url)));
-  return readVersionManifest(resolveInstalledVersionPath(env, pluginRoot)) ?? readVersionManifest(join44(pluginRoot, "..", "..", "..", "package.json")) ?? readVersionManifest(join44(pluginRoot, ".codex-plugin", "plugin.json"));
+  return readVersionManifest(resolveInstalledVersionPath(env, pluginRoot)) ?? readVersionManifest(join45(pluginRoot, "..", "..", "..", "package.json")) ?? readVersionManifest(join45(pluginRoot, ".codex-plugin", "plugin.json"));
 }
 function resolveLatestVersion(env) {
   if (env.LAZYCODEX_LATEST_VERSION?.trim())
@@ -25604,11 +25693,11 @@ function compareVersions(left, right) {
 function resolveInstalledVersionPath(env, pluginRoot) {
   if (env.LAZYCODEX_INSTALLED_VERSION_FILE?.trim())
     return env.LAZYCODEX_INSTALLED_VERSION_FILE.trim();
-  return join44(pluginRoot, INSTALLED_VERSION_FILE);
+  return join45(pluginRoot, INSTALLED_VERSION_FILE);
 }
 function readVersionManifest(path) {
   try {
-    const parsed = JSON.parse(readFileSync8(path, "utf8"));
+    const parsed = JSON.parse(readFileSync7(path, "utf8"));
     if (typeof parsed === "object" && parsed !== null && "version" in parsed && typeof parsed.version === "string") {
       return parsed.version;
     }
@@ -25620,14 +25709,14 @@ function readVersionManifest(path) {
   }
 }
 // packages/omo-codex/src/install/codex-git-bash-mcp-env.ts
-import { readFile as readFile25, writeFile as writeFile14 } from "node:fs/promises";
-import { join as join45 } from "node:path";
+import { readFile as readFile26, writeFile as writeFile15 } from "node:fs/promises";
+import { join as join46 } from "node:path";
 var GIT_BASH_ENV_KEY2 = "OMO_CODEX_GIT_BASH_PATH";
 async function stampGitBashMcpEnv(input) {
-  const manifestPath = join45(input.pluginRoot, ".mcp.json");
+  const manifestPath = join46(input.pluginRoot, ".mcp.json");
   if (!await fileExistsStrict(manifestPath))
     return false;
-  const parsed = JSON.parse(await readFile25(manifestPath, "utf8"));
+  const parsed = JSON.parse(await readFile26(manifestPath, "utf8"));
   if (!isPlainRecord(parsed) || !isPlainRecord(parsed["mcpServers"]))
     return false;
   let changed = false;
@@ -25645,7 +25734,7 @@ async function stampGitBashMcpEnv(input) {
   }
   if (!changed)
     return false;
-  await writeFile14(manifestPath, `${JSON.stringify(parsed, null, "\t")}
+  await writeFile15(manifestPath, `${JSON.stringify(parsed, null, "\t")}
 `);
   return true;
 }
@@ -25671,7 +25760,7 @@ async function runLazyCodexInstallLocalCli(input) {
     return 0;
   }
   if (parsed.kind === "version") {
-    const packageJson = JSON.parse(await readFile26(join46(input.defaultRepoRoot, "package.json"), "utf8"));
+    const packageJson = JSON.parse(await readFile27(join47(input.defaultRepoRoot, "package.json"), "utf8"));
     const version = typeof packageJson.version === "string" ? packageJson.version : "unknown";
     input.log(`lazycodex-ai ${version}`);
     return 0;

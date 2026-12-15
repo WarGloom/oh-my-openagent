@@ -6,6 +6,7 @@ import { OmoComputerSettingsLayerSchema, OmoComputerSettingsSchema } from "./com
 import { OmoGitMasterSettingsLayerSchema, OmoGitMasterSettingsSchema } from "./git-master"
 import { OmoKeywordDetectorSettingsSchema } from "./keyword-detector"
 import { OmoGithubCliReminderSettingsSchema } from "./github-cli-reminder"
+import { OmoEvidenceSettingsSchema } from "./evidence"
 import { OmoHarnessIdSchema, type OmoHarnessId } from "./harness"
 import { OmoMemorySettingsLayerSchema, OmoMemorySettingsSchema } from "./memory"
 import { OmoModelCatalogLayerSchema, OmoModelCatalogSchema } from "./model-catalog"
@@ -72,6 +73,7 @@ export const OmoTypedHarnessConfigSchema = z
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
   })
   .strict()
@@ -100,6 +102,7 @@ export const OmoConfigProfileSchema = z
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
     "[opencode]": OmoOpenCodeHarnessConfigSchema.optional(),
     "[native]": OmoTypedHarnessConfigSchema.optional(),
@@ -133,6 +136,7 @@ export const OmoConfigSchema = z
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
     "[opencode]": OmoOpenCodeHarnessConfigSchema.optional(),
     "[native]": OmoTypedHarnessConfigSchema.optional(),
@@ -169,6 +173,7 @@ export const OmoConfigLayerSchema = z
     enabled_skills: OmoEnabledSkillsSchema.optional(),
     keyword_detector: OmoKeywordDetectorSettingsSchema.optional(),
     github_cli_reminder: OmoGithubCliReminderSettingsSchema.optional(),
+    evidence: OmoEvidenceSettingsSchema.optional(),
     exclude_models: OmoExcludedModelsSchema.optional(),
     "[opencode]": OmoOpenCodeHarnessConfigSchema.optional(),
     "[native]": OmoTypedHarnessConfigSchema.optional(),

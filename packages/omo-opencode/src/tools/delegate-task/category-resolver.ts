@@ -1,7 +1,7 @@
 import type { ModelFallbackInfo } from "../../features/task-toast-manager/types"
 import { getNativeUnavailableModels } from "../../hooks/runtime-fallback/native-controller"
 import type { DelegateTaskArgs } from "./types"
-import type { ModelRoutingContext } from "./executor-types"
+import type { ExecutorContext, ModelRoutingContext } from "./executor-types"
 import type { FallbackEntry } from "../../shared/model-requirements"
 import { canonicalCategoryName } from "@oh-my-opencode/omo-config-core"
 import { mergeCategories } from "../../shared/merge-categories"
@@ -69,11 +69,12 @@ function mergeConfiguredAndRequiredFallbackChains(
 }
 
 export async function resolveCategoryExecution(
-  args: DelegateTaskArgs,
-  executorCtx: ModelRoutingContext,
+  args: DelegateTaskArgs | { category: string; required_model?: never },
+  inputCtx: ModelRoutingContext | Partial<Pick<ExecutorContext, "client" | "userCategories" | "sisyphusJuniorModel">>,
   inheritedModel: string | undefined,
   systemDefaultModel: string | undefined,
 ): Promise<CategoryResolutionResult> {
+  const executorCtx: Partial<ModelRoutingContext> = inputCtx
   const { client, sisyphusJuniorModel, agentOverrides } = executorCtx
   let userCategories = executorCtx.userCategories
 
@@ -82,7 +83,7 @@ export async function resolveCategoryExecution(
   const enabledCategories = mergeCategories(userCategories)
   const routing = executorCtx.jevRouting
   let routingNotice: string | undefined
-  if (args.category === "auto") {
+  if (args.category === "auto" && "prompt" in args && executorCtx.directory !== undefined) {
     const decision = routing && routing.mode !== "off" ? beginJevDecision(args) : undefined
     const jevInput = {
       brief: args.prompt,
@@ -103,23 +104,24 @@ export async function resolveCategoryExecution(
         juniorModel: sisyphusJuniorModel,
         juniorFallbackModels: resolveSisyphusJuniorOverride(agentOverrides)?.fallback_models,
       }),
-      resolveDirectory: executorCtx.jevParentSessionID
-        ? async () => {
-            const signal = AbortSignal.any([
-              AbortSignal.timeout(routing?.timeout_ms ?? 2000),
-              ...(executorCtx.abortSignal ? [executorCtx.abortSignal] : []),
-            ])
-            const parent = await Promise.race([
-              client.session.get({ path: { id: executorCtx.jevParentSessionID ?? "" } }),
-              new Promise<never>((_, reject) => {
-                if (signal.aborted) reject(signal.reason)
-                else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-              }),
-            ])
-            if (!parent.data?.directory) throw new RangeError("Parent session directory is unavailable")
-            return parent.data.directory
-          }
-        : undefined,
+      resolveDirectory:
+        client && executorCtx.jevParentSessionID
+          ? async () => {
+              const signal = AbortSignal.any([
+                AbortSignal.timeout(routing?.timeout_ms ?? 2000),
+                ...(executorCtx.abortSignal ? [executorCtx.abortSignal] : []),
+              ])
+              const parent = await Promise.race([
+                client.session.get({ path: { id: executorCtx.jevParentSessionID ?? "" } }),
+                new Promise<never>((_, reject) => {
+                  if (signal.aborted) reject(signal.reason)
+                  else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+                }),
+              ])
+              if (!parent.data?.directory) throw new RangeError("Parent session directory is unavailable")
+              return parent.data.directory
+            }
+          : undefined,
       orchestratorCategory: executorCtx.jevOrchestratorCategory ?? args.category,
     }
     const selected = await selectCategoryTierWithJev(jevInput)
@@ -264,7 +266,7 @@ Available categories: ${allCategoryNames}`)
         availableModels: builtinOnlyModels ?? availableModels,
         systemDefaultModel,
       },
-      await getNativeUnavailableModels(client),
+      client ? await getNativeUnavailableModels(client) : undefined,
     )
 
     if (resolution && "skipped" in resolution) {

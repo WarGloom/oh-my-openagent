@@ -19,6 +19,7 @@ import { createDelegateTaskPresentation } from "./tool-description"
 import { buildDelegateTaskArgsSchema } from "./task-args-schema"
 import { isPlanAgent } from "./constants"
 import { selectAgentWithJev } from "./jev-routing"
+import { gateDelegatedRoute } from "../../shared/delegation-allowed-providers"
 import type { AvailableSkill } from "../../agents/dynamic-agent-prompt-builder"
 import { mergeNativeSkillInfos, type NativeSkillEntry } from "../skill/native-skills"
 import type { SkillInfo } from "../skill/types"
@@ -100,6 +101,8 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
         sisyphusJuniorModel:
           currentModelConfig === undefined ? options.sisyphusJuniorModel : agentOverrides["sisyphus-junior"]?.model,
       }
+      const allowedProviders =
+        currentModelConfig === undefined ? options.allowedProviders : currentModelConfig.task?.allowedProviders
       const skillsOmitted = args.load_skills === undefined
       const delegateTaskArgs = await prepareDelegateTaskArgs(args, originalContext)
       if (
@@ -325,9 +328,11 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
         modelInfo = resolution.modelInfo
         actualModel = resolution.actualModel
         isUnstableAgent = resolution.isUnstableAgent
-        fallbackChain = resolution.fallbackChain
         maxPromptTokens = resolution.maxPromptTokens
         routingNotice = resolution.routingNotice
+        const gate = gateDelegatedRoute(categoryModel, resolution.fallbackChain, allowedProviders)
+        if (!gate.ok) return gate.error
+        fallbackChain = gate.fallbackChain
 
         const isRunInBackgroundExplicitlyFalse = isExplicitSyncRun(delegateTaskArgs.run_in_background)
 
@@ -422,7 +427,9 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
               reasoningEffort: contentFilterModel.reasoningEffort,
             }
           : resolution.categoryModel
-        fallbackChain = resolution.fallbackChain
+        const gate = gateDelegatedRoute(categoryModel, resolution.fallbackChain, allowedProviders)
+        if (!gate.ok) return gate.error
+        fallbackChain = gate.fallbackChain
         assertRequiredModel(
           delegateTaskArgs.required_model,
           categoryModel && `${categoryModel.providerID}/${categoryModel.modelID}`,

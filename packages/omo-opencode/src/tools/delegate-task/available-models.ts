@@ -34,10 +34,10 @@ function addFromProviderModels(
 }
 
 export async function getAvailableModelsForDelegateTask(
-  client: OpencodeClient,
+  client?: OpencodeClient,
   preferLive = false,
 ): Promise<Set<string>> {
-  if (preferLive && hasModelList(client)) {
+  if (preferLive && client && hasModelList(client)) {
     try {
       const rows = extractModelRows(await client.model.list())
       if (rows.length) return new Set(rows.map(({ provider, id }) => provider + "/" + id))
@@ -65,7 +65,7 @@ export async function getAvailableModelsForDelegateTask(
     return new Set()
   }
 
-  if (!hasModelList(client)) {
+  if (!client || !hasModelList(client)) {
     return new Set()
   }
 

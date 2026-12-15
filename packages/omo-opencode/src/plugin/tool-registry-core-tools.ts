@@ -50,6 +50,7 @@ export function createCoreTools(args: {
     pluginConfig.agents,
     pluginConfig.categories,
     managers.modelFallbackControllerAccessor,
+    () => loadPluginConfig(ctx.directory, process.env).task?.allowedProviders,
   )
   const isMultimodalLookerEnabled = !(pluginConfig.disabled_agents ?? []).some(
     (agent) => agent.toLowerCase() === "multimodal-looker",
@@ -104,8 +105,12 @@ export function createCoreTools(args: {
         agents: current.agents && { ...current.agents },
         categories: current.categories && { ...current.categories },
         jev_routing: current.jev_routing,
+        task: current.task,
       }
     },
+    ...(pluginConfig.task?.allowedProviders === undefined
+      ? {}
+      : { allowedProviders: pluginConfig.task.allowedProviders }),
     gitMasterConfig: pluginConfig.git_master,
     sisyphusJuniorModel: getSisyphusJuniorModelOverride(pluginConfig.agents?.["sisyphus-junior"]),
     browserProvider: skillContext.browserProvider,

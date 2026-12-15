@@ -9839,6 +9839,18 @@
       },
       "additionalProperties": false
     },
+    "task": {
+      "type": "object",
+      "properties": {
+        "allowedProviders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "notification": {
       "type": "object",
       "properties": {

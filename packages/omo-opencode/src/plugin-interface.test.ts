@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto"
 import type { PluginInput } from "@opencode-ai/plugin"
 import { unsafeTestValue } from "../../../test-support/unsafe-test-value"
 import { createPluginInterface } from "./plugin-interface"
+import { setAllowedProvidersReader } from "./shared/delegation-allowed-providers"
 import { applySessionPromptParams } from "./shared/session-prompt-params-helpers"
 import { clearAllSessionPromptParams } from "./shared/session-prompt-params-state"
 import { createInternalAgentTextPart } from "./shared/internal-initiator-marker"
@@ -20,6 +21,8 @@ import {
   registerAgentName,
   updateSessionAgent,
 } from "./features/claude-code-session-state"
+
+afterEach(() => setAllowedProvidersReader(() => undefined))
 
 describe("createPluginInterface - command.execute.before", () => {
   let testDir = ""
@@ -441,7 +444,8 @@ describe("createPluginInterface - chat.params variant injection", () => {
   test("injects variant from agent config into chat.params message", async () => {
     // given
     const pluginInterface = createPluginInterface({
-      ctx: { client: {} } as never,
+      ctx: unsafeTestValue({ directory: tmpdir(), client: {} }),
+      pluginConfigUnreadable: false,
       pluginConfig: {
         agents: {
           sisyphus: { variant: "max" },
@@ -476,7 +480,8 @@ describe("createPluginInterface - chat.params variant injection", () => {
   test("does not overwrite existing variant in chat.params message", async () => {
     // given
     const pluginInterface = createPluginInterface({
-      ctx: { client: {} } as never,
+      ctx: unsafeTestValue({ directory: tmpdir(), client: {} }),
+      pluginConfigUnreadable: false,
       pluginConfig: {
         agents: {
           sisyphus: { variant: "max" },

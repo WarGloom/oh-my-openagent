@@ -23,6 +23,7 @@ import {
 import { filterProvidersServingModel } from "./fallback-provider-model-filter"
 import { sanitizeParentVisibleError } from "./parent-visible-error-sanitizer"
 import { hasNativeRuntimeFallback } from "../../hooks/runtime-fallback/native-controller"
+import { allowedFallbackChain, liveAllowedProviders } from "../../shared/delegation-allowed-providers"
 
 type FallbackRetryClient = {
   readonly session: AbortSessionClient["session"] & {
@@ -202,7 +203,8 @@ export async function tryFallbackRetry(args: {
     onRetrying,
   } = args
   const previousSessionID = task.sessionId
-  const isStopped = () => task.status === "cancelled" || (!!previousSessionID && isInternalPromptFenced(previousSessionID))
+  const isStopped = () =>
+    task.status === "cancelled" || (!!previousSessionID && isInternalPromptFenced(previousSessionID))
   if (isStopped()) return false
 
   const deps = { ...defaultFallbackRetryHandlerDeps, ...args.deps }
@@ -230,9 +232,20 @@ export async function tryFallbackRetry(args: {
   let nextFallback: FallbackEntry | undefined
   let nextProviderID: string | undefined
   while (fallbackChain && selectedAttemptCount < fallbackChain.length) {
-    const candidate = deps.getNextFallback(fallbackChain, selectedAttemptCount)
-    if (!candidate) break
+    const chainEntry = deps.getNextFallback(fallbackChain, selectedAttemptCount)
+    if (!chainEntry) break
     selectedAttemptCount++
+    // omo#10378: a background child retries only on a provider task.allowedProviders lists now, not at launch.
+    const candidate = allowedFallbackChain([chainEntry], liveAllowedProviders())?.[0]
+    if (candidate === undefined) {
+      deps.log("[background-agent] Skipping fallback outside task.allowedProviders:", {
+        taskId: task.id,
+        source,
+        model: chainEntry.model,
+        providers: chainEntry.providers,
+      })
+      continue
+    }
     if (!isReachable(candidate)) {
       deps.log("[background-agent] Skipping unreachable fallback:", {
         taskId: task.id,

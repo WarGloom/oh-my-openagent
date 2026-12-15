@@ -145,6 +145,7 @@ import { describeStartFailure } from "./start-failure"
 import { settledWithin } from "./settled-within"
 import { persistSpawnRefusal, spawnFailureMessage } from "./spawn-failure"
 import { failStrandedHandoff, type StrandedHandoffFailure } from "./fail-stranded-handoff"
+import { taskRoute } from "./task-route"
 
 type PreparedIsolation = Extract<IsolationPreparation, { readonly ok: true }>
 
@@ -466,12 +467,15 @@ class TaskManagerImpl implements TaskManager {
   }
 
   async start(spec: ManagerStartSpec): Promise<StartResult> {
-    return this.#startAdmissions.run(
+    const started = await this.#startAdmissions.run(
       spec,
       undefined,
       (admitted) => this.#startAdmitted(admitted),
       spec.resumeCredential,
     )
+    if (started.kind !== "started") return started
+    const route = taskRoute(started.resolved_model, this.#options.resolveRouteGateway)
+    return route === undefined ? started : { ...started, route }
   }
 
   async #startAdmitted(spec: ManagerStartSpec): Promise<StartResult> {
@@ -854,8 +858,15 @@ class TaskManagerImpl implements TaskManager {
   get(taskId: string): TaskRecord | undefined {
     const record = this.#tryLoad(taskId)
     if (record === null) return undefined
-    const liveness = this.#live.get(taskId)?.handle.liveness?.()
-    return liveness === undefined ? record : { ...record, host_liveness: liveness }
+    // Same live projection list() applies, so a direct read and an enumerated read of the same
+    // record never disagree on host liveness or last-seen metadata.
+    const handle = this.#live.get(taskId)?.handle
+    const liveness = handle?.liveness?.()
+    const lastSeen = handle?.lastSeen?.()
+    let projected = record
+    if (liveness !== undefined) projected = { ...projected, host_liveness: liveness }
+    if (lastSeen !== undefined) projected = { ...projected, last_seen_at: new Date(lastSeen).toISOString() }
+    return projected
   }
 
   // senpi#3266: the one-step action out of "resumed, waiting for input" that keeps the work. The

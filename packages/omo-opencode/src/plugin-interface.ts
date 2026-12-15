@@ -23,10 +23,19 @@ import type { NativePromptContext } from "./agents/native-prompt-frame"
 import { toolPromptSnippet } from "./agents/native-tool-snippet"
 import { createSessionToolPermissionLookup } from "./plugin/session-tool-permissions"
 import { rebaseSisyphusRuntimePrompt } from "./agents/sisyphus-runtime-prompt-reconciler"
+import { validatePluginConfig } from "./config/validate"
+import {
+  assertDispatchAllowed,
+  assertSessionlessDispatchAllowed,
+  lastGoodAllowedProviders,
+  setAllowedProvidersReader,
+} from "./shared/delegation-allowed-providers"
 
 export function createPluginInterface(args: {
   ctx: PluginContext
   pluginConfig: OhMyOpenCodeConfig
+  /** The startup load that produced `pluginConfig` could not read or parse a config file. */
+  pluginConfigUnreadable: boolean
   firstMessageVariantGate: {
     shouldOverride: (sessionID: string) => boolean
     markApplied: (sessionID: string) => void
@@ -37,11 +46,20 @@ export function createPluginInterface(args: {
   hooks: CreatedHooks
   tools: ToolsRecord
 }): PluginInterface {
-  const { ctx, pluginConfig, firstMessageVariantGate, managers, hooks, tools } = args
+  const { ctx, pluginConfig, pluginConfigUnreadable, firstMessageVariantGate, managers, hooks, tools } = args
   const toolSnippets = Object.fromEntries(
     Object.entries(tools).map(([name, definition]) => [name, toolPromptSnippet(definition.description)]),
   )
   const sessionToolPermissions = createSessionToolPermissionLookup(ctx)
+  setAllowedProvidersReader(
+    lastGoodAllowedProviders(
+      { allowed: pluginConfig.task?.allowedProviders, unreadable: pluginConfigUnreadable },
+      () => {
+        const validation = validatePluginConfig(ctx.directory, process.env)
+        return { allowed: validation.config.task?.allowedProviders, unreadable: validation.unreadable }
+      },
+    ),
+  )
   const handleEvent = createEventHandler({
     ctx,
     pluginConfig,
@@ -55,7 +73,7 @@ export function createPluginInterface(args: {
 
     "chat.params": async (input: unknown, output: unknown) => {
       const chatParamsInput = input as {
-        sessionID?: string
+        sessionID?: unknown
         agent?: string | { name?: string }
         model?: { providerID?: unknown; modelID?: unknown; id?: unknown }
         message?: { variant?: string }
@@ -64,9 +82,17 @@ export function createPluginInterface(args: {
       const providerID = chatParamsInput.model?.providerID
       const rawModelID = chatParamsInput.model?.modelID ?? chatParamsInput.model?.id
       const modelID = typeof rawModelID === "string" ? rawModelID : undefined
-      const reasoningResolved = chatParamsInput.sessionID
-        ? getSessionPromptParams(chatParamsInput.sessionID)?.reasoningResolved === true
-        : false
+      const sessionID = typeof chatParamsInput.sessionID === "string" ? chatParamsInput.sessionID : undefined
+      if (sessionID) {
+        await assertDispatchAllowed(ctx.client, {
+          sessionID,
+          providerID: typeof providerID === "string" ? providerID : "",
+          modelID: modelID ?? "",
+        })
+      } else {
+        assertSessionlessDispatchAllowed()
+      }
+      const reasoningResolved = sessionID ? getSessionPromptParams(sessionID)?.reasoningResolved === true : false
       if (!reasoningResolved && chatParamsInput.message && typeof providerID === "string" && modelID !== undefined) {
         applyAgentVariant(pluginConfig, agentName, chatParamsInput.message, { providerID, modelID })
       }
