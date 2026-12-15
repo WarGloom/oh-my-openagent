@@ -54,6 +54,7 @@ export class MonitorManager implements MonitorManagerContract {
   private readonly registerCleanup: typeof registerManagerForCleanup
   private readonly unregisterCleanup: typeof unregisterManagerForCleanup
   private readonly logger: typeof log
+  private defaultInjector?: InternalMonitorState["injector"]
   private shutdownTriggered = false
 
   constructor(private readonly options: MonitorManagerOptions) {
@@ -105,9 +106,10 @@ export class MonitorManager implements MonitorManagerContract {
       counters: ring.getCounters(),
     }
 
-    const injector = createMonitorInjector(this.options, record, (monitorId, delayMs, operation) =>
-      this.scheduleFlush(monitorId, delayMs, operation),
-    )
+    const scheduleFlush = (monitorId: string, delayMs: number, operation: () => Promise<void>) =>
+      this.scheduleFlush(monitorId, delayMs, operation)
+    const injector = this.options.deps?.createInjector?.(record, scheduleFlush) ??
+      (this.defaultInjector ??= createMonitorInjector({ ...this.options, config: this.config }, scheduleFlush))
     const state = createMonitorState({
       record,
       monitoredProcess,
@@ -161,6 +163,7 @@ export class MonitorManager implements MonitorManagerContract {
     state.stopped = true
     state.record.status = "stopped"
     this.clearScheduledFlush(id)
+    state.injector.discardMonitor?.(id)
     state.batcher.destroy()
     state.pipeline.stop()
     state.process.kill("SIGTERM")
@@ -217,13 +220,18 @@ export class MonitorManager implements MonitorManagerContract {
     return record ? { ...record } : undefined
   }
 
-  getOutput(id: MonitorId, opts: MonitorOutputQuery): MonitorOutputResult {
+  getOutput(id: MonitorId, opts: MonitorOutputQuery, ownerSessionId?: string): MonitorOutputResult {
     const state = this.monitors.get(id)
-    if (!state) {
+    if (!state || (ownerSessionId !== undefined && state.record.parentSessionId !== ownerSessionId)) {
       return { lines: [], counters: createEmptyCounters() }
     }
 
-    return state.ring.query({ stream: opts.stream ?? "all", since_sequence: opts.since_sequence, limit: opts.limit })
+    const output = state.ring.query({ stream: opts.stream ?? "all", since_sequence: opts.since_sequence, limit: opts.limit })
+    if (ownerSessionId === undefined) return output
+    const { status, exitCode, signal, terminationReason, maxRuntimeMs } = state.record
+    const terminalObserved = this.isTerminalStatus(status)
+    state.injector.acknowledgeOutput?.(state.record, output.lines, terminalObserved)
+    return terminalObserved ? { ...output, status, exitCode, signal, terminationReason, maxRuntimeMs } : output
   }
 
   async stopSessionMonitors(sessionId: string): Promise<void> {
@@ -326,6 +334,7 @@ export class MonitorManager implements MonitorManagerContract {
     if (!state) {
       return
     }
+    state.injector.discardMonitor?.(id)
     const ids = this.monitorsByParentSession.get(state.record.parentSessionId)
     this.notifyVisibleChange(state.record.parentSessionId)
     if (!ids) {

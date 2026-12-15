@@ -28,7 +28,7 @@ export function createMonitorOutput(manager: MonitorManager): ToolDefinition {
   return tool({
     description: `Retrieve retained monitor output for the calling session.
 
-Returns both output lines and counters so agents can detect dropped lines. Unknown or unauthorized monitor IDs return a not_found result instead of throwing.`,
+Returns output lines and drop counters, plus terminal status if the monitor ended. Reads acknowledge only the returned lines and status without removing them. Unknown or unauthorized monitor IDs return a not_found result instead of throwing.`,
     args: {
       monitor_id: tool.schema.string().describe("Monitor ID to read output from"),
       stream: tool.schema
@@ -50,7 +50,7 @@ Returns both output lines and counters so agents can detect dropped lines. Unkno
         stream: args.stream ?? "all",
         ...(args.since_sequence === undefined ? {} : { since_sequence: args.since_sequence }),
         ...(args.limit === undefined ? {} : { limit: args.limit }),
-      })
+      }, ctx.sessionID)
 
       return JSON.stringify(output)
     },

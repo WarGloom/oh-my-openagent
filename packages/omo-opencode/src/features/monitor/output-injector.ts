@@ -1,424 +1,239 @@
-import {
-  createInternalAgentTextPart,
-  isAmbiguousPostDispatchPromptFailure,
-  log,
-  withInternalNoReplyMarker,
-} from "../../shared"
-import { isSessionActive as isOpenCodeSessionActive, settleAfterSessionIdle } from "../../shared/session-idle-settle"
-import { dispatchInternalPrompt, isInternalPromptDispatchAccepted } from "../../shared/prompt-async-gate"
-import { getLiveParentPromptSelection } from "../../shared/session-model-state"
-import type {
-  InternalPromptDispatchArgs,
-  InternalPromptDispatchResult,
-  PromptAsyncInput,
-} from "@oh-my-opencode/utils/prompt-async-gate/types"
-import { formatMonitorBatch } from "./envelope"
-import {
-  hasAcceptedMessageAfterDispatchedMonitorOutput,
-  isUserMessageInProgress,
-  latestAssistantTurnBlocksMonitorOutput,
-} from "./output-injector-session-inspect"
-import type { DispatchedMonitorOutput, MonitorOutputInjectorDeps, PendingMonitorOutput } from "./output-injector-types"
-import type { MonitorRecord, OutputBatch } from "./types"
+import { log } from "../../shared"
+import { isSessionActive, settleAfterSessionIdle } from "../../shared/session-idle-settle"
+import { dispatchMonitorDelivery } from "./output-injector-dispatch"
+import { isUserMessageInProgress, latestAssistantTurnBlocksMonitorOutput } from "./output-injector-session-inspect"
+import type { MonitorNotice, MonitorOutputInjectorDeps, PendingMonitorOutput } from "./output-injector-types"
+import type { MonitorRecord, OutputBatch, OutputLine } from "./types"
 
-const SAME_SOURCE_RETRY_MS = 2_000
 const MAX_COALESCED_FLUSH_RERUNS = 3
 
 export class MonitorOutputInjector {
-  private readonly pendingOutputs: Map<string, PendingMonitorOutput> = new Map()
-  private readonly dispatchedOutputs: Map<string, DispatchedMonitorOutput> = new Map()
-  private readonly deliveredSources: Set<string> = new Set()
-  private readonly queuedAtBySource: Map<string, number> = new Map()
-  private readonly dispatchingTerminalBatches = new Map<string, number>()
+  private readonly pending = new Map<string, PendingMonitorOutput>()
+  private readonly consumedLines = new WeakSet<OutputLine>()
+  private readonly consumedExits = new WeakSet<MonitorRecord>()
+  private readonly deliveredThrough = new Map<string, number>()
+  private readonly inFlightBatches = new WeakSet<OutputBatch>()
   private readonly inFlightFlushes = new Map<string, Promise<void>>()
   private readonly flushRerunRequested = new Set<string>()
 
   constructor(private readonly deps: MonitorOutputInjectorDeps) {
-    if (deps.postDispatchHoldMs <= 0) {
-      throw new Error("MonitorOutputInjector requires a nonzero postDispatchHoldMs")
-    }
+    if (deps.postDispatchHoldMs <= 0) throw new Error("MonitorOutputInjector requires a nonzero postDispatchHoldMs")
   }
 
-  queueBatch(record: MonitorRecord, batch: OutputBatch): void {
-    const source = this.createSource(record, batch)
-    if (this.deliveredSources.has(source)) {
-      return
-    }
-
-    this.rememberQueuedAt(source)
-
-    const pending = this.pendingOutputs.get(record.id)
-    if (pending) {
-      pending.record = record
-      if (!pending.batches.some((existingBatch) => this.createSource(record, existingBatch) === source)) {
-        pending.batches.push(batch)
-      }
-    } else {
-      this.pendingOutputs.set(record.id, { record, batches: [batch] })
-    }
-
+  queueBatch(record: MonitorRecord, batch: OutputBatch, firstRetainedMatch?: () => number): void {
+    if (batch.batchSeq <= (this.deliveredThrough.get(record.id) ?? 0)) return
+    const pending: PendingMonitorOutput = this.pending.get(record.id) ?? { record, batches: [], firstRetainedMatch }
+    if (pending.batches.some((entry) => entry.batch.batchSeq === batch.batchSeq)) return
+    pending.record = record
+    const retainedFrom = pending.firstRetainedMatch?.() ?? 0
+    pending.batches = pending.batches.filter(({ batch }) =>
+      this.inFlightBatches.has(batch) || !batch.stillRunning || batch.lines.some((line) => line.seq >= retainedFrom))
+    pending.batches.push({ batch, queuedAt: this.now() })
+    this.pending.set(record.id, pending)
     this.scheduleFlush(record.id, 0)
   }
 
+  acknowledgeOutput(record: MonitorRecord, lines: readonly OutputLine[], terminalObserved: boolean): void {
+    for (const line of lines) this.consumedLines.add(line)
+    if (terminalObserved) this.consumedExits.add(record)
+  }
+
+  discardMonitor(monitorId: string): void {
+    const sessionID = this.pending.get(monitorId)?.record.parentSessionId
+    this.pending.delete(monitorId)
+    this.deliveredThrough.delete(monitorId)
+    if (sessionID !== undefined) this.retry(sessionID)
+  }
+
   getPendingBatches(monitorId: string): OutputBatch[] {
-    return [...(this.pendingOutputs.get(monitorId)?.batches ?? [])]
+    return (this.pending.get(monitorId)?.batches ?? []).map(({ batch }) => batch)
+      .filter((batch) => !this.inFlightBatches.has(batch))
   }
 
   hasPendingTerminalOutput(monitorId: string): boolean {
-    return (
-      (this.dispatchingTerminalBatches.get(monitorId) ?? 0) > 0 ||
-      (this.pendingOutputs.get(monitorId)?.batches.some((batch) => !batch.stillRunning) ?? false)
-    )
+    const pending = this.pending.get(monitorId)
+    if (!pending) return false
+    const terminal = pending.batches.find(({ batch }) => !batch.stillRunning)
+    if (!terminal) return false
+    if (this.inFlightBatches.has(terminal.batch) || !this.consumedExits.has(pending.record)) return true
+    const retainedFrom = pending.firstRetainedMatch?.() ?? 0
+    return pending.batches.some(({ batch }) => batch.lines.some((line) =>
+      line.seq >= retainedFrom && !this.consumedLines.has(line)))
   }
 
-  // Single-flight per monitor: the queue timer and the process-exit path both call this,
-  // and interleaved flushes previously dropped a requeued terminal batch.
   flushMonitor(monitorId: string): Promise<void> {
-    const inFlight = this.inFlightFlushes.get(monitorId)
+    const sessionID = this.pending.get(monitorId)?.record.parentSessionId
+    if (sessionID === undefined) return Promise.resolve()
+    const inFlight = this.inFlightFlushes.get(sessionID)
     if (inFlight) {
-      this.flushRerunRequested.add(monitorId)
+      this.flushRerunRequested.add(sessionID)
       return inFlight
     }
-
-    const run = this.runSerializedFlush(monitorId)
-    this.inFlightFlushes.set(monitorId, run)
+    const run = this.runSerializedFlush(sessionID)
+    this.inFlightFlushes.set(sessionID, run)
     return run
   }
 
-  // Scheduler contract: deps.scheduleFlush is expected to run its operation later (a timer).
-  // A synchronous callback lands here as a coalesced rerun request; reruns are capped and the
-  // overflow is handed back to scheduleFlush so a synchronous scheduler cannot spin forever.
-  private async runSerializedFlush(monitorId: string): Promise<void> {
+  private async runSerializedFlush(sessionID: string): Promise<void> {
     try {
-      let reruns = 0
-      do {
-        this.flushRerunRequested.delete(monitorId)
-        await this.flushMonitorOnce(monitorId)
-        if (this.flushRerunRequested.has(monitorId) && reruns >= MAX_COALESCED_FLUSH_RERUNS) {
-          this.flushRerunRequested.delete(monitorId)
-          this.scheduleFlush(monitorId)
+      for (let reruns = 0; ; reruns += 1) {
+        this.flushRerunRequested.delete(sessionID)
+        await this.flushOnce(sessionID)
+        if (!this.flushRerunRequested.has(sessionID)) break
+        if (reruns >= MAX_COALESCED_FLUSH_RERUNS) {
+          this.retry(sessionID)
           break
         }
-        reruns += 1
-      } while (this.flushRerunRequested.has(monitorId))
-    } catch (error) {
-      // Callers still see the rejection; a coalesced rerun or leftover output must not be dropped.
-      if (this.flushRerunRequested.has(monitorId) || (this.pendingOutputs.get(monitorId)?.batches.length ?? 0) > 0) {
-        this.scheduleFlush(monitorId)
       }
+    } catch (error) {
+      this.retry(sessionID)
       throw error
     } finally {
-      this.flushRerunRequested.delete(monitorId)
-      this.inFlightFlushes.delete(monitorId)
+      this.flushRerunRequested.delete(sessionID)
+      this.inFlightFlushes.delete(sessionID)
     }
   }
 
-  private async flushMonitorOnce(monitorId: string): Promise<void> {
-    const pending = this.pendingOutputs.get(monitorId)
-    if (!pending || pending.batches.length === 0) {
-      if (pending) this.deletePendingIfCurrent(monitorId, pending)
+  private async flushOnce(sessionID: string): Promise<void> {
+    if (this.pendingFor(sessionID).length === 0) return
+    let active = await isSessionActive(this.deps.client, sessionID)
+    if (!active) {
+      await (this.deps.settleAfterSessionIdle ?? settleAfterSessionIdle)()
+      active = await isSessionActive(this.deps.client, sessionID)
+    }
+    if (active && !this.pendingFor(sessionID).some((pending) => this.canForce(pending))) {
+      this.retry(sessionID)
       return
     }
-
-    const sessionID = pending.record.parentSessionId
-    const hasForcedTerminalBatch = this.hasTerminalBatchOverActiveDeferCeiling(pending)
-    let sessionActive = await this.isSessionActive(sessionID)
-    if (!sessionActive) {
-      await this.settleAfterSessionIdle()
-      sessionActive = await this.isSessionActive(sessionID)
-      if (sessionActive && !hasForcedTerminalBatch) {
-        this.scheduleFlush(monitorId)
-        return
-      }
-    } else if (!hasForcedTerminalBatch) {
-      this.scheduleFlush(monitorId)
-      return
-    }
-
-    if (sessionActive && hasForcedTerminalBatch) {
-      const forcedTerminalBatches: OutputBatch[] = []
-      const remainingBatches: OutputBatch[] = []
-      for (const batch of pending.batches) {
-        const destination = this.shouldForceActiveDispatch(pending.record, batch)
-          ? forcedTerminalBatches
-          : remainingBatches
-        destination.push(batch)
-      }
-      pending.batches = [...forcedTerminalBatches, ...remainingBatches]
-    }
-
-    // Native steer waits for the host's safe step boundary, which replaces this transcript gate
-    // for a forced terminal batch; streaming batches stay deferred by the busy check below.
-    const steersPastActiveTurn = sessionActive && hasForcedTerminalBatch && this.deps.nativeSteerDelivery === true
-    if (
-      !steersPastActiveTurn &&
-      (await latestAssistantTurnBlocksMonitorOutput(this.deps.client, this.deps.directory, sessionID))
-    ) {
-      this.scheduleFlush(monitorId)
-      log("[monitor] Deferred output injection because latest assistant turn blocks internal prompts:", {
-        sessionID,
-        monitorId,
-      })
-      return
-    }
-
-    if (
-      await isUserMessageInProgress(
-        this.deps.client,
-        this.deps.directory,
-        sessionID,
-        this.now(),
-        this.deps.userMessageInProgressWindowMs,
-      )
-    ) {
-      this.scheduleFlush(monitorId)
-      log("[monitor] Deferred output injection because user message just arrived:", { sessionID, monitorId })
-      return
-    }
-
-    while (pending.batches.length > 0) {
-      const batch = pending.batches[0]
-      if (!batch) {
-        break
-      }
-
-      const source = this.createSource(pending.record, batch)
-      if (this.deliveredSources.has(source)) {
-        pending.batches.shift()
-        continue
-      }
-
-      const forceActiveDispatch = this.shouldForceActiveDispatch(pending.record, batch)
-      if (sessionActive && !forceActiveDispatch) {
-        this.scheduleFlush(monitorId)
-        return
-      }
-
-      pending.batches.shift()
-      if (pending.batches.length === 0) {
-        this.deletePendingIfCurrent(monitorId, pending)
-      }
-
-      if (this.isTerminalBatch(batch)) {
-        this.dispatchingTerminalBatches.set(monitorId, (this.dispatchingTerminalBatches.get(monitorId) ?? 0) + 1)
-      }
-      let delivered: boolean
-      try {
-        delivered = await this.dispatchBatch(pending.record, batch, source, forceActiveDispatch)
-      } finally {
-        if (this.isTerminalBatch(batch)) {
-          const remaining = (this.dispatchingTerminalBatches.get(monitorId) ?? 1) - 1
-          if (remaining === 0) this.dispatchingTerminalBatches.delete(monitorId)
-          else this.dispatchingTerminalBatches.set(monitorId, remaining)
-        }
-      }
-      if (!delivered) {
-        this.requeueBatch(pending.record, batch)
-        return
-      }
-    }
-
-    if (pending.batches.length === 0) {
-      this.deletePendingIfCurrent(monitorId, pending)
-    }
-  }
-
-  private deletePendingIfCurrent(monitorId: string, pending: PendingMonitorOutput): void {
-    if (this.pendingOutputs.get(monitorId) === pending) {
-      this.pendingOutputs.delete(monitorId)
-    }
-  }
-
-  private async dispatchBatch(
-    record: MonitorRecord,
-    batch: OutputBatch,
-    source: string,
-    forceActiveDispatch: boolean,
-  ): Promise<boolean> {
-    const sessionID = record.parentSessionId
-    const content = formatMonitorBatch(record, batch, record.counters)
-    const dispatchStartedAt = this.now()
-    const shouldReply = this.isTerminalBatch(batch) || batch.patternMatched === true
-
-    try {
-      const promptResult = await this.dispatchInternalPrompt({
-        mode: "async",
-        client: this.deps.client,
-        sessionID,
-        source,
-        settleMs: 0,
-        queueBehavior: "defer",
-        postDispatchHoldMs: this.deps.postDispatchHoldMs,
-        checkStatus: !forceActiveDispatch,
-        checkToolState: !(forceActiveDispatch && this.deps.nativeSteerDelivery === true),
-        input: {
-          path: { id: sessionID },
-          body: {
-            noReply: !shouldReply,
-            ...getLiveParentPromptSelection(sessionID),
-            parts: [
-              shouldReply
-                ? createInternalAgentTextPart(content)
-                : withInternalNoReplyMarker(createInternalAgentTextPart(content)),
-            ],
-          },
-          query: { directory: this.deps.directory },
-        },
-      })
-
-      if (promptResult.status === "failed") {
-        if (
-          isAmbiguousPostDispatchPromptFailure(promptResult) &&
-          (await hasAcceptedMessageAfterDispatchedMonitorOutput(
-            this.deps.client,
-            this.deps.directory,
-            sessionID,
-            {
-              record,
-              batch,
-              content,
-              dispatchedAt: dispatchStartedAt,
-            },
-            this.deps.acceptedMessageSkewMs,
-          ))
-        ) {
-          this.trackDelivered(source, { record, batch, content, dispatchedAt: dispatchStartedAt })
-          log("[monitor] Treated failed monitor output prompt as accepted after observing session history:", {
-            sessionID,
-            monitorId: record.id,
-            batchSeq: batch.batchSeq,
-            error: promptResult.error,
-          })
-          return true
-        }
-        throw promptResult.error
-      }
-
-      if (promptResult.status === "reserved" && promptResult.reservedBy === source) {
-        if (this.dispatchedOutputs.has(source)) {
-          log("[monitor] Suppressed duplicate monitor output during promptAsync gate hold:", {
-            sessionID,
-            monitorId: record.id,
-            batchSeq: batch.batchSeq,
-          })
-          return true
-        }
-        this.scheduleFlush(record.id, SAME_SOURCE_RETRY_MS)
-        return false
-      }
-
-      if (!isInternalPromptDispatchAccepted(promptResult)) {
-        this.scheduleFlush(record.id)
-        log("[monitor] Deferred output injection skipped by promptAsync gate:", {
-          sessionID,
-          monitorId: record.id,
-          batchSeq: batch.batchSeq,
-          status: promptResult.status,
+    if (!(active && this.deps.nativeSteerDelivery === true) &&
+        await latestAssistantTurnBlocksMonitorOutput(this.deps.client, this.deps.directory, sessionID)) {
+      this.retry(sessionID)
+      for (const { record } of this.pendingFor(sessionID)) {
+        log("[monitor] Deferred output injection because latest assistant turn blocks internal prompts:", {
+          sessionID, monitorId: record.id,
         })
-        return false
       }
-
-      this.trackDelivered(source, { record, batch, content, dispatchedAt: dispatchStartedAt })
-      log("[monitor] Sent deferred monitor output:", {
-        sessionID,
-        monitorId: record.id,
-        batchSeq: batch.batchSeq,
-        shouldReply,
-        forceActiveDispatch,
-      })
-      return true
-    } catch (error) {
-      this.scheduleFlush(record.id)
-      log("[monitor] Failed to send deferred monitor output:", {
-        sessionID,
-        monitorId: record.id,
-        batchSeq: batch.batchSeq,
-        error,
-      })
-      return false
-    }
-  }
-
-  private requeueBatch(record: MonitorRecord, batch: OutputBatch): void {
-    const source = this.createSource(record, batch)
-    if (this.deliveredSources.has(source)) {
       return
     }
-
-    this.rememberQueuedAt(source)
-
-    const pending = this.pendingOutputs.get(record.id)
-    if (pending) {
-      pending.record = record
-      if (!pending.batches.some((existingBatch) => this.createSource(record, existingBatch) === source)) {
-        pending.batches.unshift(batch)
+    if (await isUserMessageInProgress(this.deps.client, this.deps.directory, sessionID, this.now(),
+      this.deps.userMessageInProgressWindowMs)) {
+      this.retry(sessionID)
+      for (const { record } of this.pendingFor(sessionID)) {
+        log("[monitor] Deferred output injection because user message just arrived:", { sessionID, monitorId: record.id })
       }
       return
     }
 
-    this.pendingOutputs.set(record.id, { record, batches: [batch] })
-  }
-
-  private isTerminalBatch(batch: OutputBatch): boolean {
-    return !batch.stillRunning
-  }
-
-  private hasTerminalBatchOverActiveDeferCeiling(pending: PendingMonitorOutput): boolean {
-    return pending.batches.some((batch) => this.shouldForceActiveDispatch(pending.record, batch))
-  }
-
-  private shouldForceActiveDispatch(record: MonitorRecord, batch: OutputBatch): boolean {
-    const maxActiveDeferMs = this.deps.maxActiveDeferMs
-    if (maxActiveDeferMs === undefined || maxActiveDeferMs <= 0) {
-      return false
+    const eligible = this.pendingFor(sessionID).filter((pending) => !active || this.canForce(pending))
+    const notices: MonitorNotice[] = []
+    for (const pending of eligible) {
+      const notice = this.selectNotice(pending, eligible.length > 1)
+      if (!notice) continue
+      if (notice.batch.lines.length > 0 || notice.shouldReply) notices.push(notice)
+      else this.commit(notice)
     }
-    return this.isTerminalBatch(batch) && this.getQueuedAgeMs(this.createSource(record, batch)) >= maxActiveDeferMs
-  }
-
-  private rememberQueuedAt(source: string): void {
-    if (!this.queuedAtBySource.has(source)) {
-      this.queuedAtBySource.set(source, this.now())
-    }
-  }
-
-  private getQueuedAgeMs(source: string): number {
-    const queuedAt = this.queuedAtBySource.get(source)
-    return queuedAt === undefined ? 0 : this.now() - queuedAt
-  }
-
-  private async isSessionActive(sessionID: string): Promise<boolean> {
-    return isOpenCodeSessionActive(this.deps.client, sessionID)
-  }
-
-  private async settleAfterSessionIdle(): Promise<void> {
-    if (this.deps.settleAfterSessionIdle) {
-      await this.deps.settleAfterSessionIdle()
+    notices.sort((left, right) => left.order - right.order || left.batch.monitorId.localeCompare(right.batch.monitorId))
+    if (notices.length === 0) {
+      this.retry(sessionID)
       return
     }
-    await settleAfterSessionIdle()
+
+    for (const { originals } of notices) for (const { batch } of originals) this.inFlightBatches.add(batch)
+    try {
+      const retryMs = await dispatchMonitorDelivery(this.deps,
+        { sessionID, notices, forceActiveDispatch: active, dispatchedAt: this.now() },
+        () => notices.every((notice) => this.isCurrent(notice)),
+      )
+      if (retryMs === undefined) {
+        for (const notice of notices) this.commit(notice)
+        if (active) this.retry(sessionID)
+      } else this.retry(sessionID, retryMs)
+    } finally {
+      for (const { originals } of notices) for (const { batch } of originals) this.inFlightBatches.delete(batch)
+    }
   }
 
-  private dispatchInternalPrompt(
-    args: InternalPromptDispatchArgs<PromptAsyncInput>,
-  ): Promise<InternalPromptDispatchResult> {
-    return (this.deps.dispatchInternalPrompt ?? dispatchInternalPrompt)(args)
+  private selectNotice(pending: PendingMonitorOutput, sharedDispatch: boolean): MonitorNotice | undefined {
+    const { record, batches } = pending
+    const last = batches.at(-1)
+    if (last === undefined) return
+    const lines: OutputLine[] = []
+    const limits = sharedDispatch || batches.length > 1 ? this.deps.batchLimits : undefined
+    const retainedFrom = pending.firstRetainedMatch?.() ?? 0
+    let inlineBytes = 0
+    let omittedLines = 0
+    let explicitMatch = false
+    for (const { batch } of batches) {
+      for (const line of batch.lines) {
+        if (line.seq < retainedFrom || this.consumedLines.has(line)) continue
+        explicitMatch ||= batch.patternMatched === true
+        if (limits) {
+          if (omittedLines > 0 || lines.length >= limits.lines) {
+            omittedLines += 1
+            continue
+          }
+          const lineBytes = Buffer.byteLength(line.text, "utf8")
+          // Keep one whole line even if it exceeds the budget, as in a single batch.
+          if (lines.length > 0 && inlineBytes + lineBytes > limits.bytes) {
+            omittedLines += 1
+            continue
+          }
+          inlineBytes += lineBytes
+        }
+        lines.push(line)
+      }
+    }
+    const terminalObserved = this.consumedExits.has(record)
+    const order = lines[0]?.capturedAt ?? batches[0]?.queuedAt ?? last.queuedAt
+    return {
+      record,
+      batch: { ...last.batch, lines, omittedLines },
+      originals: [...batches],
+      order,
+      terminalObserved,
+      shouldReply: explicitMatch || (!last.batch.stillRunning && !terminalObserved),
+    }
   }
 
-  private scheduleFlush(monitorId: string, delayMs = this.deps.pendingRetryMs): void {
+  private isCurrent(notice: MonitorNotice): boolean {
+    const { record, batch, originals, terminalObserved } = notice
+    const pending = this.pending.get(record.id)
+    return pending?.record === record && originals.every((entry) => pending.batches.includes(entry)) &&
+      (!batch.stillRunning || !pending.batches.some((entry) => !entry.batch.stillRunning)) &&
+      this.consumedExits.has(record) === terminalObserved &&
+      batch.lines.every((line) => !this.consumedLines.has(line))
+  }
+
+  private commit(notice: MonitorNotice): void {
+    const { record, batch, originals } = notice
+    const pending = this.pending.get(record.id)
+    if (!pending) return
+    // Settle notification work without acknowledging the ring lines omitted from it.
+    this.deliveredThrough.set(record.id, batch.batchSeq)
+    pending.batches = pending.batches.filter((entry) => !originals.includes(entry))
+    if (pending.batches.length === 0) this.pending.delete(record.id)
+  }
+
+  private pendingFor(sessionID: string): PendingMonitorOutput[] {
+    return [...this.pending.values()].filter(({ record }) => record.parentSessionId === sessionID)
+  }
+
+  private canForce(pending: PendingMonitorOutput): boolean {
+    const ceiling = this.deps.maxActiveDeferMs
+    return ceiling !== undefined && ceiling > 0 && pending.batches.some(({ batch, queuedAt }) =>
+      !batch.stillRunning && this.now() - queuedAt >= ceiling)
+  }
+
+  private retry(sessionID: string, delayMs = this.deps.pendingRetryMs): void {
+    const pending = this.pendingFor(sessionID)[0]
+    if (pending) this.scheduleFlush(pending.record.id, delayMs)
+  }
+
+  private scheduleFlush(monitorId: string, delayMs: number): void {
     this.deps.scheduleFlush?.(monitorId, delayMs, () => this.flushMonitor(monitorId))
   }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now()
-  }
-
-  private trackDelivered(source: string, output: DispatchedMonitorOutput): void {
-    this.deliveredSources.add(source)
-    this.dispatchedOutputs.set(source, output)
-    this.queuedAtBySource.delete(source)
-  }
-
-  private createSource(record: MonitorRecord, batch: OutputBatch): string {
-    return `monitor-output:${record.id}:batch-${batch.batchSeq}`
   }
 }

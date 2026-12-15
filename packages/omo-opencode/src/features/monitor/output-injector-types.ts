@@ -15,6 +15,7 @@ export type MonitorOutputInjectorDeps = {
   readonly acceptedMessageSkewMs: number
   readonly userMessageInProgressWindowMs: number
   readonly postDispatchHoldMs: number
+  readonly batchLimits?: { readonly lines: number; readonly bytes: number }
   /** Undefined keeps the unbounded legacy deferral. */
   readonly maxActiveDeferMs?: number
   /**
@@ -48,14 +49,26 @@ export type MonitorSessionMessage = {
   }>
 }
 
+type QueuedBatch = { readonly batch: OutputBatch; readonly queuedAt: number }
+
 export type PendingMonitorOutput = {
   record: MonitorRecord
-  batches: OutputBatch[]
+  batches: QueuedBatch[]
+  readonly firstRetainedMatch?: () => number
 }
 
-export type DispatchedMonitorOutput = {
-  record: MonitorRecord
-  batch: OutputBatch
-  content: string
-  dispatchedAt: number
+export type MonitorNotice = {
+  readonly record: MonitorRecord
+  readonly batch: OutputBatch & { readonly omittedLines?: number }
+  readonly originals: readonly QueuedBatch[]
+  readonly order: number
+  readonly terminalObserved: boolean
+  readonly shouldReply: boolean
+}
+
+export type MonitorDelivery = {
+  readonly sessionID: string
+  readonly notices: readonly MonitorNotice[]
+  readonly dispatchedAt: number
+  readonly forceActiveDispatch: boolean
 }

@@ -1,6 +1,6 @@
 import { isSyntheticOrInternalUserMessage, log, normalizeSDKResponse } from "../../shared"
 import { latestAssistantTurnBlocksInternalPrompt } from "@oh-my-opencode/utils/prompt-async-gate/pending-tool-turn"
-import type { DispatchedMonitorOutput, MonitorPromptClient, MonitorSessionMessage } from "./output-injector-types"
+import type { MonitorDelivery, MonitorPromptClient, MonitorSessionMessage } from "./output-injector-types"
 
 async function loadMonitorSessionMessages(
   client: MonitorPromptClient,
@@ -107,40 +107,32 @@ function monitorMessageHasOutput(message: MonitorSessionMessage): boolean {
   })
 }
 
-function monitorMessageContainsBatch(message: MonitorSessionMessage, output: DispatchedMonitorOutput): boolean {
+function monitorMessageContainsDelivery(message: MonitorSessionMessage, delivery: MonitorDelivery): boolean {
   if (getMessageRole(message) !== "user") {
     return false
   }
-  const monitorMarker = `monitor_id: ${output.record.id}`
-  const batchMarker = `batch: ${output.batch.batchSeq}`
-  return (
-    message.parts?.some(
-      (part) =>
-        typeof part.text === "string" &&
-        part.text.includes("[OMO MONITOR OUTPUT]") &&
-        part.text.includes(monitorMarker) &&
-        part.text.includes(batchMarker),
-    ) ?? false
-  )
+  return delivery.notices.every(({ batch }) => {
+    const header = `[OMO MONITOR OUTPUT]\nmonitor_id: ${batch.monitorId}\nbatch: ${batch.batchSeq}\n`
+    return message.parts?.some((part) => typeof part.text === "string" && part.text.includes(header)) ?? false
+  })
 }
 
 export async function hasAcceptedMessageAfterDispatchedMonitorOutput(
   client: MonitorPromptClient,
   directory: string,
-  sessionID: string,
-  output: DispatchedMonitorOutput,
+  delivery: MonitorDelivery,
   acceptedMessageSkewMs: number,
 ): Promise<boolean> {
-  const messages = await loadMonitorSessionMessages(client, directory, sessionID)
+  const messages = await loadMonitorSessionMessages(client, directory, delivery.sessionID)
   return messages.some((message) => {
     const createdAt = getMessageCreatedAt(message)
     if (createdAt === undefined) {
       return false
     }
-    if (createdAt >= output.dispatchedAt - acceptedMessageSkewMs && monitorMessageContainsBatch(message, output)) {
+    if (createdAt >= delivery.dispatchedAt - acceptedMessageSkewMs && monitorMessageContainsDelivery(message, delivery)) {
       return true
     }
-    return createdAt >= output.dispatchedAt && monitorMessageHasOutput(message)
+    return delivery.notices.length === 1 && createdAt >= delivery.dispatchedAt && monitorMessageHasOutput(message)
   })
 }
 

@@ -1,3 +1,4 @@
+import type { MonitorNotice } from "./output-injector-types"
 import type { MonitorCounters, MonitorRecord, OutputBatch } from "./types"
 
 export function formatTimeoutTermination(maxRuntimeMs: number): string {
@@ -9,7 +10,7 @@ export function formatMonitorBatch(
     MonitorRecord,
     "id" | "label" | "command" | "status" | "exitCode" | "signal" | "terminationReason" | "maxRuntimeMs"
   >,
-  batch: OutputBatch,
+  batch: MonitorNotice["batch"],
   counters: MonitorCounters,
 ): string {
   const lines = [
@@ -31,6 +32,9 @@ export function formatMonitorBatch(
     )
   }
 
+  if (batch.omittedLines) {
+    lines.push(`omitted: ${batch.omittedLines} retained lines; use monitor_output`)
+  }
   lines.push("[END OMO MONITOR OUTPUT]")
 
   return lines.join("\n")

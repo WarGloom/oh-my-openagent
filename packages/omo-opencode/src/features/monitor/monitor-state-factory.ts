@@ -66,6 +66,7 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
     stopped: false,
   }
 
+  const firstRetainedMatch = () => state.ring.firstRetainedMatch()
   pipeline.onBatch((batch) => {
     if (state.stopped || state.record.status === "stopped") {
       return
@@ -78,7 +79,7 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
       ...(filter.explicitPattern && batch.lines.length > 0 ? { patternMatched: true } : {}),
     }
     state.record.counters = state.ring.getCounters()
-    state.injector.queueBatch(state.record, outputBatch)
+    state.injector.queueBatch(state.record, outputBatch, firstRetainedMatch)
   })
 
   return state
@@ -95,6 +96,7 @@ export function observeProcessExit(
         return
       }
 
+      state.pipeline.stop()
       state.record.status = "exited"
       if (result.code !== null) {
         state.record.exitCode = result.code
@@ -109,7 +111,6 @@ export function observeProcessExit(
       state.record.counters = state.ring.getCounters()
       state.batcher.flushNow({ allowEmpty: true })
       state.batcher.destroy()
-      state.pipeline.stop()
       void state.injector.flushMonitor(state.record.id).catch((flushError) => {
         logger("[monitor] Failed to flush monitor output after process exit", {
           monitorId: state.record.id,
@@ -123,10 +124,10 @@ export function observeProcessExit(
         return
       }
 
+      state.pipeline.stop()
       state.record.status = "failed"
       state.batcher.flushNow({ allowEmpty: true })
       state.batcher.destroy()
-      state.pipeline.stop()
       void state.injector.flushMonitor(state.record.id).catch((flushError) => {
         logger("[monitor] Failed to flush monitor output after process failure", {
           monitorId: state.record.id,
@@ -156,14 +157,12 @@ export function spawnMonitorProcess(
 }
 
 export function createMonitorInjector(
-  options: Pick<MonitorManagerOptions, "deps" | "pluginContext" | "nativeSteerDelivery">,
-  record: MonitorRecord,
+  options: Pick<MonitorManagerOptions, "pluginContext" | "nativeSteerDelivery"> & {
+    readonly config: typeof DEFAULT_MONITOR_CONFIG
+  },
   scheduleFlush: (monitorId: string, delayMs: number, operation: () => Promise<void>) => void,
 ): MonitorInjector {
-  const { deps, pluginContext } = options
-  if (deps?.createInjector) {
-    return deps.createInjector(record, scheduleFlush)
-  }
+  const { pluginContext } = options
 
   return new MonitorOutputInjector({
     client: pluginContext.client as unknown as MonitorPromptClient,
@@ -173,6 +172,7 @@ export function createMonitorInjector(
     userMessageInProgressWindowMs: MONITOR_OUTPUT_USER_MESSAGE_IN_PROGRESS_WINDOW_MS,
     postDispatchHoldMs: MONITOR_OUTPUT_POST_DISPATCH_HOLD_MS,
     maxActiveDeferMs: MONITOR_OUTPUT_MAX_ACTIVE_DEFER_MS,
+    batchLimits: { lines: options.config.batch_max_lines, bytes: options.config.batch_max_bytes },
     ...(options.nativeSteerDelivery === true ? { nativeSteerDelivery: true } : {}),
     scheduleFlush,
   })
