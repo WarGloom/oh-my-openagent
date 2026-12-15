@@ -52,8 +52,8 @@ If OpenCode's Bash permission gate is available to the plugin, Monitor asks that
 | `allowed_commands` | unset | string array | Program-name allowlist used only when Bash-equivalent permission is not available. Empty or unset denies all fallback starts. |
 | `max_monitors_per_session` | `3` | integer, 1 to 16 | Maximum active monitors for one parent session. |
 | `max_runtime_ms` | `1800000` | integer, at least 1000 | Runtime cap for each monitor. Default is 30 minutes. |
-| `batch_max_lines` | `50` | integer, at least 1 | Maximum lines included in one injected output batch. |
-| `batch_max_bytes` | `16384` | integer, at least 1024 | Maximum bytes included in one injected output batch. |
+| `batch_max_lines` | `50` | integer, at least 1 | Line threshold for creating a batch and per-monitor inline limit when notices share a dispatch or combine batches. |
+| `batch_max_bytes` | `16384` | integer, at least 1024 | Size threshold for creating a batch and per-monitor UTF-8 text budget when notices share a dispatch or combine batches. |
 | `flush_interval_ms` | `1000` | integer, at least 250 | Batch flush interval. |
 | `ring_max_lines` | `1000` | integer, at least 1 | Number of retained output lines per monitor for `monitor_output`. |
 | `line_max_bytes` | `8192` | integer, at least 256 | Maximum bytes retained from a single output line. |
@@ -117,6 +117,8 @@ Arguments:
 
 Unknown monitor IDs and monitors owned by another session return a `not_found` result instead of throwing.
 
+A successful read acknowledges only the lines it returns. It does not remove them from the ring. If the monitor has ended, the result also includes its terminal status and any exit or timeout details. A read made before exit does not acknowledge a later terminal status.
+
 ## Injection Modes
 
 Monitor supports two output injection modes.
@@ -127,6 +129,12 @@ Monitor supports two output injection modes.
 | `live_safe` | no | Requires `monitor.live_mode_enabled: true`. Currently follows the same active-session deferral as `idle`, including the terminal-batch 60-second defer-ceiling exception. |
 
 Do not choose `live_safe` for faster delivery. Even with `monitor.live_mode_enabled: true`, `live_safe` is a stored label only; injection follows the same idle-boundary plus 60-second terminal-batch deferral as `idle`.
+
+When several monitors for the same parent are ready together, they share one dispatch. Each monitor keeps its own envelope, ordered by its earliest pending capture. A pending terminal notice includes that monitor's pending output and final status, even when forced. It does not leave older running notices behind.
+
+In a shared dispatch or combined batch, each envelope includes the earliest unread retained lines that fit the line and UTF-8 text budgets.
+The first line may exceed the byte budget. The envelope reports how many retained lines it omitted. Use `monitor_output` to read them while they remain in the ring.
+Omitted lines do not trigger another wake. Ring drops use separate counters. A terminal notice still includes the final status.
 
 ## Security Model
 
