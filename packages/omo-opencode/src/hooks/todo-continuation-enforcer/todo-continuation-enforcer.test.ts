@@ -1092,7 +1092,7 @@ describe("todo-continuation-enforcer", () => {
   )
 
   test(
-    "given a continuation response without todo progress, does not re-arm the directive",
+    "given a continuation response without todo progress, waits for an explicit resume",
     async () => {
       // given
       const sessionID = "main-directive-response-loop-breaker"
@@ -1116,6 +1116,11 @@ describe("todo-continuation-enforcer", () => {
 
       // then
       expect(promptCalls).toHaveLength(1)
+
+      hook.resumeInterrupted(sessionID)
+      await hook.handler({ event: { type: "session.idle", properties: { sessionID } } })
+      await fakeTimers.advanceBy(2500, true)
+      expect(promptCalls).toHaveLength(2)
     },
     { timeout: 30000 },
   )

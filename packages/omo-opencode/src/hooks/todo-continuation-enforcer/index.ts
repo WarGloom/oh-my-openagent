@@ -50,6 +50,15 @@ export function createTodoContinuationEnforcer(
     markRecovering,
     markRecoveryComplete,
     cancelAllCountdowns,
+    cancelCountdown: sessionStateStore.cancelCountdown,
+    resumeInterrupted: (sessionID) => {
+      const state = sessionStateStore.getExistingState(sessionID)
+      if (!state?.continuationBlockReason) return false
+      state.continuationBlockReason = undefined
+      state.awaitingPostInjectionProgressCheck = false
+      state.continuationResponseObserved = false
+      return true
+    },
     dispose: () => sessionStateStore.shutdown(),
   }
 }

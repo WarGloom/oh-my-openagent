@@ -1,6 +1,7 @@
+import { parseContinuationControl } from "../../features/run-continuation-state"
 import { resolveMessageEventSessionID, resolveSessionEventID } from "../../shared/event-session-id"
 import type { InternalInitiatorTextPartLike } from "../../shared/internal-initiator-marker"
-import { isSyntheticOrInternalOnlyTextParts } from "../../shared/internal-initiator-marker"
+import { isRealUserTextPart, isSyntheticOrInternalOnlyTextParts } from "../../shared/internal-initiator-marker"
 import { log } from "../../shared/logger"
 import { isSystemDirective } from "../../shared/system-directive"
 
@@ -48,6 +49,12 @@ function hasAcceptedContinuationLifecycle(state: SessionState): boolean {
     state.continuationResponseObserved === true ||
     state.continuationBlockReason === "directive-response"
   )
+}
+
+function isExplicitInterruption(parts: readonly InternalInitiatorTextPartLike[] | undefined): boolean {
+  const text = parts?.filter(isRealUserTextPart).map((part) => part.text).join("\n")
+  const control = text === undefined ? undefined : parseContinuationControl(text)
+  return control === "pause" || control === "interrupt"
 }
 
 function markContinuationResponseObserved(state: SessionState | undefined): void {
@@ -128,7 +135,7 @@ export function handleNonIdleEvent(args: {
         })
         return
       }
-      if (state && hasAcceptedContinuationLifecycle(state)) {
+      if (state && hasAcceptedContinuationLifecycle(state) && isExplicitInterruption(parts)) {
         pauseForGenuineUserInterruption({ state, sessionID, sessionStateStore })
         return
       }
@@ -140,6 +147,8 @@ export function handleNonIdleEvent(args: {
         }
       }
       if (state) {
+        state.awaitingPostInjectionProgressCheck = false
+        state.continuationResponseObserved = false
         state.abortDetectedAt = undefined
         state.wasCancelled = false
         state.tokenLimitDetected = false
@@ -178,13 +187,15 @@ export function handleNonIdleEvent(args: {
               sessionID: targetSessionID,
               messageID: part.messageID,
             })
-          } else if (hasAcceptedContinuationLifecycle(state)) {
+          } else if (hasAcceptedContinuationLifecycle(state) && isExplicitInterruption([part])) {
             pauseForGenuineUserInterruption({
               state,
               sessionID: targetSessionID,
               sessionStateStore,
             })
           } else {
+            state.awaitingPostInjectionProgressCheck = false
+            state.continuationResponseObserved = false
             state.abortDetectedAt = undefined
             state.wasCancelled = false
             state.tokenLimitDetected = false

@@ -12,6 +12,8 @@ export interface TodoContinuationEnforcer {
   markRecovering: (sessionID: string) => void
   markRecoveryComplete: (sessionID: string) => void
   cancelAllCountdowns: () => void
+  cancelCountdown: (sessionID: string) => void
+  resumeInterrupted: (sessionID: string) => boolean
   dispose: () => void
 }
 

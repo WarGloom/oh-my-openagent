@@ -120,6 +120,22 @@ describe("handleNonIdleEvent", () => {
     expect(state.countdownStartedAt).toBeUndefined()
   })
 
+  test.each(["What happened?", "Correction: use the other directory."])(
+    "does not block continuation on intervening chat: %s", (text) => {
+      const sessionID = "ses_intervening_chat"
+      const state = sessionStateStore.getState(sessionID)
+      state.awaitingPostInjectionProgressCheck = true
+      for (const [info, parts] of [
+        [{ role: "user" }, [{ type: "text", text }]],
+        [{ role: "assistant" }, []],
+      ] as const) {
+        handleNonIdleEvent({ eventType: "message.updated", properties: { sessionID, info, parts }, sessionStateStore })
+      }
+      expect(state.continuationBlockReason).toBeUndefined()
+      expect(state.continuationResponseObserved).not.toBe(true)
+    },
+  )
+
   test("given a synthetic message after accepted continuation, does not record a user interruption", () => {
     // given
     const sessionID = "ses_synthetic_not_interruption"
