@@ -6,10 +6,14 @@ import type { PluginContext } from "./types"
 
 import { isActiveSessionStatus } from "../features/background-agent/session-status-classifier"
 import { getMainSessionID, subagentSessions, syncSubagentSessions } from "../features/claude-code-session-state"
+import { lookupTeamSession } from "../features/team-mode/team-session-registry"
+import { loadRuntimeState } from "../features/team-mode/team-state-store/store"
 import { captureTerminalSettlementRecoveryCheck } from "../hooks/team-session-events/pending-claim-settlement"
 import { invalidateContextWindowUsageCache } from "../shared/dynamic-truncator"
 import { resolveSessionEventID } from "../shared/event-session-id"
 import { log } from "../shared/logger"
+import { getV2PluginLocation } from "../v2/create-plugin-input"
+import { foreignTerminalHandlers } from "../v2/event-bridge"
 import { normalizeSessionStatusToIdle } from "./session-status-normalizer"
 import { pruneRecentSyntheticIdles } from "./recent-synthetic-idles"
 import { extractErrorMessage, extractErrorName } from "./event-error-utils"
@@ -77,11 +81,50 @@ export function createEventHandler(args: {
     return true
   }
 
-  const dispatchIdleOnlyHooks = async (input: EventInput, canRecoverFromError: () => boolean): Promise<void> => {
-    managers.tmuxSessionManager?.onEvent?.(input.event)
+  const dispatchTeamIdle = async (input: EventInput, canRecoverFromError: () => boolean): Promise<void> => {
     const statusInput = { ...input, canRecoverFromError }
     await runEventHookSafely("teamMemberStatusHandler", teamHandlers.teamMemberStatusHandler, statusInput)
     await runEventHookSafely("teamIdleWakeHint", teamHandlers.teamIdleWakeHint, input)
+  }
+
+  const dispatchIdleOnlyHooks = async (input: EventInput, canRecoverFromError: () => boolean): Promise<void> => {
+    managers.tmuxSessionManager?.onEvent?.(input.event)
+    await dispatchTeamIdle(input, canRecoverFromError)
+  }
+
+  const location = getV2PluginLocation(ctx)
+  if (location) {
+    foreignTerminalHandlers.set(ctx, async ({ sessionID, events, succeeded, signal }) => {
+      const background = managers.backgroundManager
+      const ownsTask = background.findBySession(sessionID)?.sessionId === sessionID
+      if (!ownsTask) {
+        const config = pluginConfig.team_mode
+        const entry = config?.enabled ? lookupTeamSession(sessionID) : undefined
+        if (!config || entry?.role !== "member") return
+        const team = await loadRuntimeState(entry.teamRunId, config)
+        const member = team.members.find((candidate) => candidate.name === entry.memberName)
+        if (!member || member.removal || (member.sessionId ?? sessionID) !== sessionID) return
+        if (!team.leadSessionId) return
+        const { data: lead } = await ctx.client.session.get({ path: { id: team.leadSessionId } })
+        if (lead?.directory !== location.directory) return
+        const workspaceID = "workspaceID" in lead ? lead.workspaceID : undefined
+        if (workspaceID !== location.workspaceID) return
+      }
+      if (signal.aborted) return
+
+      // The session's own location handles general idle hooks and parent wake flushing.
+      if (ownsTask && succeeded) await background.completeNativeTask(sessionID)
+      const canRecoverFromError = captureTerminalSettlementRecoveryCheck(sessionID)
+      for (const event of events) {
+        if (signal.aborted) return
+        if (event.type === "session.error") {
+          if (ownsTask) background.handleEvent(event, "owned-child-error")
+          await runEventHookSafely("teamMemberErrorHandler", teamHandlers.teamMemberErrorHandler, { event })
+        } else if (event.type === "session.idle") {
+          await dispatchTeamIdle({ event }, canRecoverFromError)
+        }
+      }
+    })
   }
 
   const dispatchSyntheticIdle = async (

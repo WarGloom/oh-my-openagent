@@ -1,7 +1,7 @@
 import type { Hooks, Plugin } from "@opencode-ai/plugin"
 import type { V2Cleanup, V2PluginContext, V2Registration } from "./context-types"
 import { bindV2BackgroundJobs, createPluginInput, getV2DashboardOwners } from "./create-plugin-input"
-import { startEventBridge } from "./event-bridge"
+import { foreignTerminalHandlers, startEventBridge } from "./event-bridge"
 import { installHooks } from "./install-hooks"
 import { createSessionTracker } from "./session-tracker"
 import { log } from "../shared/logger"
@@ -137,7 +137,7 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
           await uninstallHooks()
         }
       }
-      bridge.setHandler(hooks.event)
+      bridge.setHandler(hooks.event, foreignTerminalHandlers.get(input))
       backgroundStart = background.start(recoveryAbort.signal).catch((error: unknown) => {
         log("[v2] Background recovery failed", {
           severity: "error",

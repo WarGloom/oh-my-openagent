@@ -1,6 +1,6 @@
-import type { Hooks } from "@opencode-ai/plugin"
+import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import type { V2Event, V2PluginContext } from "../context-types"
-import type { SessionTracker } from "../session-tracker"
+import { EXECUTION_ENDED, type SessionTracker } from "../session-tracker"
 import { toV1Events } from "./translate-events"
 import { createMessageEvents } from "./message-events"
 import { translateMessages } from "../client-facade/translate-messages"
@@ -8,10 +8,18 @@ import { isRecord } from "../../shared/record-type-guard"
 
 type EventHook = NonNullable<Hooks["event"]>
 type HookEvent = Parameters<EventHook>[0]["event"]
+type ForeignTerminalHandler = (input: {
+  readonly sessionID: string
+  readonly events: readonly HookEvent[]
+  readonly succeeded: boolean
+  readonly signal: AbortSignal
+}) => Promise<void>
+
+export const foreignTerminalHandlers = new WeakMap<PluginInput, ForeignTerminalHandler>()
 
 export type EventBridge = {
   /** Sets (or clears) the V1 `event` hook; events before this is set only update the tracker. */
-  readonly setHandler: (handler: EventHook | undefined) => void
+  readonly setHandler: (handler: EventHook | undefined, onForeignTerminal?: ForeignTerminalHandler) => void
   readonly setInterceptor: (interceptor: ((event: V2Event) => Promise<boolean>) | undefined) => void
   readonly stop: () => void
 }
@@ -56,19 +64,16 @@ export function startEventBridge(context: V2PluginContext, deps: EventBridgeDeps
   const abort = new AbortController()
   const messages = createMessageEvents()
   let handler: EventHook | undefined
+  let onForeignTerminal: ForeignTerminalHandler | undefined
   let interceptor: ((event: V2Event) => Promise<boolean>) | undefined
   let queue: Promise<void> = Promise.resolve()
 
-  const dispatch = (event: HookEvent): void => {
-    queue = queue.then(async () => {
-      const current = handler
-      if (current === undefined) return
-      try {
-        await current({ event })
-      } catch (error) {
-        deps.warn(`event hook failed on ${event.type}: ${messageOf(error)}`)
-      }
-    })
+  const deliver = async (event: HookEvent): Promise<void> => {
+    try {
+      await handler?.({ event })
+    } catch (error) {
+      deps.warn(`event hook failed on ${event.type}: ${messageOf(error)}`)
+    }
   }
 
   const handle = (event: V2Event): void => {
@@ -99,19 +104,48 @@ export function startEventBridge(context: V2PluginContext, deps: EventBridgeDeps
         .catch((error: unknown) => deps.warn(`delivered message translation failed: ${messageOf(error)}`))
       return
     }
-    if (interceptor && (event.type === "session.execution.failed" || event.type === "session.execution.interrupted")) {
+    if (EXECUTION_ENDED.has(event.type)) {
       messages.translate(event)
-      const interruption = event.type === "session.execution.interrupted" ? interceptor(event) : undefined
+      deps.tracker.observe(event)
+      if (!isRecord(event.data) || typeof event.data.sessionID !== "string") return
+      const { sessionID } = event.data
+      // Clear or capture native watchdog state before a later execution event replaces it.
+      const intercept = interceptor
+      const observation = event.type !== "session.execution.failed" ? intercept?.(event) : undefined
+      const observed = observation?.catch((error: unknown) => {
+        deps.warn(`native event observer failed: ${messageOf(error)}`)
+        return false
+      })
       queue = queue
         .then(async () => {
+          if (abort.signal.aborted) return
+          // Terminal events on this stream are global, including those reconstructed on reconnect.
+          let local: boolean
           try {
-            if (await (interruption ?? interceptor?.(event))) return
+            const { location } = await context.session.get({ sessionID })
+            local =
+              location.directory === context.location.directory && location.workspaceID === context.location.workspaceID
+          } catch {
+            // Lookup failures are not evidence of ownership. Avoid logging host response payloads.
+            deps.warn("could not resolve session location for terminal event")
+            return
+          }
+          if (abort.signal.aborted) return
+          if (!local) {
+            await onForeignTerminal?.({
+              sessionID,
+              events: toV1Events(event, deps.tracker) as HookEvent[],
+              succeeded: event.type === "session.execution.succeeded",
+              signal: abort.signal,
+            })
+            return
+          }
+          try {
+            if (event.type !== "session.execution.succeeded" && (await (observed ?? intercept?.(event)))) return
           } catch (error) {
             deps.warn(`native recovery failed: ${messageOf(error)}`)
           }
-          const translated = toV1Events(event, deps.tracker)
-          deps.tracker.observe(event)
-          for (const v1 of translated) await handler?.({ event: v1 as HookEvent })
+          for (const v1 of toV1Events(event, deps.tracker)) await deliver(v1 as HookEvent)
         })
         .catch((error: unknown) => deps.warn(`event hook failed: ${messageOf(error)}`))
       return
@@ -120,7 +154,7 @@ export function startEventBridge(context: V2PluginContext, deps: EventBridgeDeps
       void interceptor(event).catch((error: unknown) => deps.warn(`native event observer failed: ${messageOf(error)}`))
     const translated = [...messages.translate(event), ...toV1Events(event, deps.tracker)]
     deps.tracker.observe(event)
-    for (const v1 of translated) dispatch(v1 as HookEvent)
+    for (const v1 of translated) queue = queue.then(() => deliver(v1 as HookEvent))
   }
 
   const reconcile = async (): Promise<void> => {
@@ -172,13 +206,15 @@ export function startEventBridge(context: V2PluginContext, deps: EventBridgeDeps
     setInterceptor: (next) => {
       interceptor = next
     },
-    setHandler: (next) => {
+    setHandler: (next, foreign) => {
       handler = next
+      onForeignTerminal = foreign
     },
     stop: () => {
       abort.abort()
       messages.clear()
       handler = undefined
+      onForeignTerminal = undefined
       interceptor = undefined
     },
   }

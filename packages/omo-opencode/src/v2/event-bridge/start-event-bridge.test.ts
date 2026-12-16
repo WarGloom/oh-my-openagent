@@ -29,6 +29,68 @@ const started = { type: "session.execution.started", data: { sessionID: "ses_1" 
 const succeeded = { type: "session.execution.succeeded", data: { sessionID: "ses_1" } }
 
 describe("startEventBridge", () => {
+  for (const source of ["stream", "reconnect"] as const) {
+    it(`delivers idle only at the current session location via ${source}`, async () => {
+      const fake = createFakePluginContext({ directory: "/old" })
+      const finish = Promise.withResolvers<undefined>()
+      let directory = "/old"
+      const observers = ["/old", "/new", "/unknown"].map((localDirectory) => {
+        const busy = Promise.withResolvers<undefined>()
+        const drained = Promise.withResolvers<undefined>()
+        const tracker = createSessionTracker()
+        const seen: string[] = []
+        const afterIdle = { type: "session.execution.started", data: { sessionID: "ses_next" } }
+        let subscriptions = 0
+        const bridge = startEventBridge({
+          ...fake.context,
+          location: { ...fake.context.location, directory: localDirectory },
+          session: {
+            ...fake.context.session,
+            get: async (input) => {
+              if (localDirectory === "/unknown") throw new Error("location unavailable")
+              return { ...(await fake.context.session.get(input)), location: { directory } }
+            },
+          },
+          event: {
+            async *subscribe(options) {
+              if (++subscriptions === 1) {
+                yield started
+                await finish.promise
+                if (source === "reconnect") return
+                yield succeeded
+              }
+              yield afterIdle
+              yield* fake.context.event.subscribe(options)
+            },
+          },
+        }, { tracker, warn: () => {}, retryDelayMs: 1 })
+        bridge.setHandler(async ({ event }) => {
+          if (event.type === "session.status" && event.properties.sessionID === "ses_next") drained.resolve(undefined)
+          else seen.push(event.type)
+          if (seen.length === 1) busy.resolve(undefined)
+        })
+        return { bridge, busy, drained, seen, tracker }
+      })
+      try {
+        await Promise.all(observers.map(({ busy }) => busy.promise))
+        directory = "/new"
+        fake.sessionHistory("ses_1").push({ type: "idle", id: "idle", outcome: "succeeded", time: { created: 1 } })
+        finish.resolve(undefined)
+        await Promise.all(observers.map(({ drained }) => drained.promise))
+
+        expect(observers.map(({ seen }) => seen)).toEqual([
+          ["session.status"],
+          ["session.status", "session.status", "session.idle"],
+          ["session.status"],
+        ])
+        for (const { tracker } of observers) expect(tracker.statuses()).toEqual({ ses_next: { type: "busy" } })
+      } finally {
+        finish.resolve(undefined)
+        for (const { bridge } of observers) bridge.stop()
+      }
+    })
+  }
+
   it("delivers the admitted user's model, agent and parts before assistant events", async () => {
     const ready = Promise.withResolvers<void>()
     const delivered = Promise.withResolvers<void>()

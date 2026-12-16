@@ -9,7 +9,7 @@ export type SessionTracker = {
   readonly parentOf: (sessionID: string) => string | undefined
 }
 
-const EXECUTION_ENDED: ReadonlySet<string> = new Set([
+export const EXECUTION_ENDED: ReadonlySet<string> = new Set([
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted",

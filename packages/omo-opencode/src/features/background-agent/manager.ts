@@ -2792,8 +2792,9 @@ export class BackgroundManager {
     }
   }
 
-  handleEvent(event: Event): void {
+  handleEvent(event: Event, scope: "local" | "owned-child-error" = "local"): void {
     if (this.preserveSessionsOnShutdown && this.shutdownTriggered) return
+    if (scope === "owned-child-error" && event.type !== "session.error") return
     const props = event.properties
 
     if (event.type.startsWith(SESSION_NEXT_EVENT_PREFIX)) {
@@ -3022,7 +3023,7 @@ export class BackgroundManager {
       if (!sessionID) return
 
       const resolved = this.resolveTaskAttemptBySession(sessionID)
-      if (this.parentWakeNotifier.getDispatchedParentWakes().has(sessionID) || !resolved?.isCurrent) {
+      if (scope === "local" && (this.parentWakeNotifier.getDispatchedParentWakes().has(sessionID) || !resolved?.isCurrent)) {
         void this.requeueDispatchedParentWake(sessionID, "session.error")
           .then(() => {
             this.clearParentWakeTextDeltaBuffers(sessionID)
@@ -3033,6 +3034,7 @@ export class BackgroundManager {
         return
       }
 
+      if (!resolved?.isCurrent) return
       const { task } = resolved
       if (task.status !== "running") return
 

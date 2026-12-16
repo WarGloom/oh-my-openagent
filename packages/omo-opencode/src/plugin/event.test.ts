@@ -17,7 +17,12 @@ import { TeamModeConfigSchema } from "../config/schema/team-mode"
 import type { TeamModeConfig } from "../config/schema/team-mode"
 import { sendMessage } from "../features/team-mode/team-mailbox/send"
 import { listUnreadMessages } from "../features/team-mode/team-mailbox/inbox"
-import { clearTeamSessionRegistry } from "../features/team-mode/team-session-registry"
+import { clearTeamSessionRegistry, registerTeamSession } from "../features/team-mode/team-session-registry"
+import { BackgroundManager } from "../features/background-agent"
+import { readContinuationMarker } from "../features/run-continuation-state"
+import { createV2Setup } from "../v2/create-v2-setup"
+import { createFakePluginContext } from "../v2/fake-plugin-context"
+import { createBackgroundNotificationHook } from "../hooks/background-notification/hook"
 import {
   loadRuntimeState,
   saveRuntimeState,
@@ -353,6 +358,79 @@ describe("createEventHandler - team error recovery", () => {
         }
       })
     }
+  }
+
+  for (const { outcome, isLead, expected } of [
+    { outcome: "succeeded", isLead: true, expected: "idle" },
+    { outcome: "failed", isLead: true, expected: "errored" },
+    { outcome: "succeeded", isLead: false, expected: "running" },
+    { outcome: "failed", isLead: false, expected: "running" },
+  ] as const) {
+    it(`settles a worktree member's ${outcome} only for its lead (lead=${isLead})`, async () => {
+      const root = await createTemporaryTeamBaseDir()
+      const teamConfig = TeamModeConfigSchema.parse({ base_dir: root, enabled: true })
+      const teamRunId = randomUUID()
+      await saveTeamRuntimeStatus(teamRunId, teamConfig, "running")
+      registerTeamSession("member-session", { teamRunId, memberName: "worker", role: "member" })
+      const leadDirectory = path.join(root, "lead")
+      const directory = isLead ? leadDirectory : path.join(root, "unrelated")
+      const fake = createFakePluginContext({ directory })
+      const ready = Promise.withResolvers<undefined>()
+      const processed = Promise.withResolvers<undefined>()
+      const afterTerminal = "after-terminal"
+      const continued = mock(() => {})
+      const context = {
+        ...fake.context,
+        session: {
+          ...fake.context.session,
+          get: async (input: { sessionID: string }) => ({
+            ...(await fake.context.session.get(input)),
+            ...(input.sessionID === "member-session" ? { parentID: "lead-session" } : {}),
+            location: { directory: input.sessionID === "lead-session" ? leadDirectory : path.join(root, "member") },
+          }),
+        },
+        event: {
+          async *subscribe(options?: { signal?: AbortSignal }) {
+            await ready.promise
+            yield { type: `session.execution.${outcome}`, data: { sessionID: "member-session", error: { message: "terminal" } } }
+            yield { type: "session.execution.started", data: { sessionID: afterTerminal } }
+            yield* fake.context.event.subscribe(options)
+          },
+        },
+      }
+      const cleanup = await createV2Setup({
+        serverPlugin: async (ctx) => {
+          const backgroundManager = new BackgroundManager({ pluginContext: ctx })
+          const handle = createEventHandler({
+            ctx,
+            pluginConfig: asPluginConfig({ team_mode: teamConfig }),
+            firstMessageVariantGate: { markSessionCreated: () => {}, clear: () => {} },
+            managers: createEventHandlerManagers({ backgroundManager }),
+            hooks: createEventHandlerHooks({
+              backgroundNotificationHook: createBackgroundNotificationHook(backgroundManager),
+              todoContinuationEnforcer: { handler: continued },
+            }),
+          })
+          return {
+            event: async (input) => {
+              await handle(input)
+              if (input.event.type === "session.status" && input.event.properties.sessionID === afterTerminal)
+                processed.resolve(undefined)
+            },
+            dispose: () => backgroundManager.shutdown(),
+          }
+        },
+      })(context)
+      try {
+        ready.resolve(undefined)
+        await processed.promise
+        expect(await loadTeamMemberStatus(teamRunId, teamConfig)).toBe(expected)
+        expect(continued.mock.calls).toHaveLength(1)
+        expect(readContinuationMarker(directory, "member-session")).toBeNull()
+      } finally {
+        await cleanup()
+      }
+    })
   }
 
   for (const initialStatus of ["errored", "completed", "shutdown_approved"] as const) {
