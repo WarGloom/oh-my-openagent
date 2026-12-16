@@ -32,43 +32,32 @@ If the request also requires new commits, use COMMIT. For PUBLISH_EXISTING, foll
 
 ---
 
-## CORE PRINCIPLE: MULTIPLE COMMITS BY DEFAULT (NON-NEGOTIABLE)
+## CORE PRINCIPLE: ONE REVERSIBLE BEHAVIOR PER COMMIT (NON-NEGOTIABLE)
 
 <critical_warning>
-**ONE COMMIT = AUTOMATIC FAILURE**
+**A commit is one independently reversible behavior unit plus its relevant tests.**
 
-Your DEFAULT behavior is to CREATE MULTIPLE COMMITS.
-Single commit is a BUG in your logic, not a feature.
+File count does not decide the split. One behavior that spans five files is one commit. Two unrelated behaviors in one file are two commits (stage hunks with \`git add -p\`). A commit that bundles independent behaviors is a BUG.
 
-**HARD RULE:**
-\`\`\`
-3+ files changed -> MUST be 2+ commits (NO EXCEPTIONS)
-5+ files changed -> MUST be 3+ commits (NO EXCEPTIONS)
-10+ files changed -> MUST be 5+ commits (NO EXCEPTIONS)
-\`\`\`
-
-**If you're about to make 1 commit from multiple files, YOU ARE WRONG. STOP AND SPLIT.**
-
-**SPLIT BY:**
+**SPLIT when ANY of these is true:**
 | Criterion | Action |
 |-----------|--------|
-| Different directories/modules | SPLIT |
-| Different component types (model/service/view) | SPLIT |
-| Can be reverted independently | SPLIT |
-| Different concerns (UI/logic/config/test) | SPLIT |
-| New file vs modification | SPLIT |
+| The parts can be reverted independently without breaking the build or tests | SPLIT |
+| The parts serve different concerns (feature / fix / refactor / config / docs) | SPLIT |
+| The parts sit in different modules or component types with no shared behavior | SPLIT |
+| A reviewer needs two unrelated explanations for the parts | SPLIT |
 
 **ONLY COMBINE when ALL of these are true:**
-- EXACT same atomic unit (e.g., function + its test)
-- Splitting would literally break compilation
+- The parts form one behavior (e.g., a function, its call-site updates, and its test)
+- Splitting would leave an intermediate commit that fails to build or fails its tests
 - You can justify WHY in one sentence
 
 **MANDATORY SELF-CHECK before committing:**
 \`\`\`
-"I am making N commits from M files."
-IF N == 1 AND M > 2:
-  -> WRONG. Go back and split.
-  -> Write down WHY each file must be together.
-  -> If you can't justify, SPLIT.
+For each planned commit: "This commit does <one behavior>; reverting it removes exactly that behavior."
+IF the sentence needs "and" to join unrelated behaviors:
+  -> WRONG. Split.
+IF reverting one commit would break another commit's build or tests:
+  -> Reorder or combine, and write down why.
 \`\`\`
 </critical_warning>`

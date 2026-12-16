@@ -3,47 +3,36 @@ export const GIT_MASTER_COMMIT_ATOMIC_PLANNING_SECTION = `## PHASE 3: Atomic Uni
 <atomic_planning>
 **THIS PHASE HAS MANDATORY OUTPUT** - You MUST print the commit plan before moving to Phase 4.
 
-### 3.0 Calculate Minimum Commit Count FIRST
+### 3.0 Identify Behavior Units FIRST
 
-\`\`\`
-FORMULA: min_commits = ceil(file_count / 3)
+List each distinct behavior the changes implement: a feature, a fix, a refactor, a config change, a doc update. Each behavior unit plus its relevant tests becomes one commit. File count is not a target: the number of commits equals the number of independently reversible behaviors.
 
- 3 files -> min 1 commit
- 5 files -> min 2 commits
- 9 files -> min 3 commits
-15 files -> min 5 commits
-\`\`\`
+### 3.1 Use Directories/Modules as a Split Hint
 
-**If your planned commit count < min_commits -> WRONG. SPLIT MORE.**
-
-### 3.1 Split by Directory/Module FIRST (Primary Split)
-
-**RULE: Different directories = Different commits (almost always)**
+**RULE: Changes in different directories or modules are usually different behaviors. Confirm with the behavior test in 3.0 before you combine them.**
 
 \`\`\`
 Example: 8 changed files
-  - app/[locale]/page.tsx
-  - app/[locale]/layout.tsx
-  - components/demo/browser-frame.tsx
-  - components/demo/shopify-full-site.tsx
-  - components/pricing/pricing-table.tsx
-  - e2e/navbar.spec.ts
-  - messages/en.json
-  - messages/ko.json
+  - app/[locale]/page.tsx                  (adds the hero section)
+  - app/[locale]/layout.tsx                (adds the hero section)
+  - messages/en.json                       (hero section strings)
+  - messages/ko.json                       (hero section strings)
+  - e2e/hero.spec.ts                       (tests the hero section)
+  - components/demo/browser-frame.tsx      (demo frame refresh)
+  - components/demo/shopify-full-site.tsx  (demo frame refresh)
+  - components/pricing/pricing-table.tsx   (pricing rounding fix)
 
-WRONG: 1 commit "Update landing page" (LAZY, WRONG)
-WRONG: 2 commits (still too few)
+WRONG: 1 commit "Update landing page" (bundles three independent behaviors)
+WRONG: 5 commits split only by directory (the hero strings and test land apart from the code that uses them)
 
-CORRECT: Split by directory/concern:
-  - Commit 1: app/[locale]/page.tsx + layout.tsx (app layer)
-  - Commit 2: components/demo/* (demo components)
-  - Commit 3: components/pricing/* (pricing components)
-  - Commit 4: e2e/* (tests)
-  - Commit 5: messages/* (i18n)
-  = 5 commits from 8 files (CORRECT)
+CORRECT: Split by behavior:
+  - Commit 1: page.tsx + layout.tsx + messages/* + e2e/hero.spec.ts (hero section + its strings + its test)
+  - Commit 2: components/demo/* (demo frame refresh)
+  - Commit 3: components/pricing/pricing-table.tsx (pricing fix)
+  = 3 commits, one per reversible behavior
 \`\`\`
 
-### 3.2 Split by Concern SECOND (Secondary Split)
+### 3.2 Split by Concern Within a Module
 
 **Within same directory, split by logical concern:**
 
@@ -54,20 +43,20 @@ Example: components/demo/ has 4 files
   - review-dashboard.tsx (NEW - specific demo)
   - tone-settings.tsx (NEW - specific demo)
 
-Option A (acceptable): 1 commit if ALL tightly coupled
-Option B (preferred): 2 commits
-  - Commit: "Update existing demo components" (browser-frame, shopify)
-  - Commit: "Add new demo components" (review-dashboard, tone-settings)
+Option A: 1 commit if all four implement one behavior
+Option B: 2 commits if they are independent behaviors
+  - Commit: "Refresh demo frame" (browser-frame, shopify)
+  - Commit: "Add review and tone demos" (review-dashboard, tone-settings)
 \`\`\`
 
 ### 3.3 NEVER Do This (Anti-Pattern Examples)
 
 \`\`\`
-WRONG: "Refactor entire landing page" - 1 commit with 15 files
+WRONG: "Refactor entire landing page" - 1 commit with several independent refactors
 WRONG: "Update components and tests" - 1 commit mixing concerns
-WRONG: "Big update" - Any commit touching 5+ unrelated files
+WRONG: "Big update" - Any commit that bundles unrelated changes
 
-RIGHT: Multiple focused commits, each 1-4 files max
+RIGHT: Each commit is one behavior, whatever its file count
 RIGHT: Each commit message describes ONE specific change
 RIGHT: A reviewer can understand each commit in 30 seconds
 \`\`\`
@@ -148,9 +137,8 @@ For each logical feature/change:
 COMMIT PLAN
 ===========
 Files changed: N
-Minimum commits required: ceil(N/3) = M
-Planned commits: K
-Status: K >= M (PASS) | K < M (FAIL - must split more)
+Behavior units: K
+Planned commits: K (one per behavior unit)
 
 COMMIT 1: [message in detected style]
   - path/to/file1.py
@@ -171,11 +159,11 @@ Execution order: Commit 1 -> Commit 2 -> Commit 3
 \`\`\`
 
 **VALIDATION BEFORE EXECUTION:**
-- Each commit has <=4 files (or justified)
+- Each commit implements exactly one behavior unit (justified when it has 3+ files)
 - Each commit message matches detected STYLE + LANGUAGE
 - Test files paired with implementation
-- Different directories = different commits (or justified)
-- Total commits >= min_commits
+- Unrelated changes are in different commits
+- Every intermediate commit builds and passes its relevant tests
 
 **IF ANY CHECK FAILS, DO NOT PROCEED. REPLAN.**
 </atomic_planning>`

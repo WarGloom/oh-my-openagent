@@ -32,7 +32,7 @@ Is history messy?
 
 ### Anti-Patterns (AUTOMATIC FAILURE)
 
-1. **NEVER make one giant commit** - 3+ files MUST be 2+ commits
+1. **NEVER bundle independent behaviors into one commit** - one reversible behavior per commit
 2. **NEVER default to semantic style** - detect from git log first
 3. **NEVER separate test from implementation** - same commit always
 4. **NEVER group by file type** - group by feature/module
@@ -48,15 +48,11 @@ Is history messy?
 \`\`\`
 STOP AND VERIFY - Do not proceed until ALL boxes checked:
 
-[] File count check: N files -> at least ceil(N/3) commits?
-  - 3 files -> min 1 commit
-  - 5 files -> min 2 commits
-  - 10 files -> min 4 commits
-  - 20 files -> min 7 commits
+[] Behavior check: Does each commit implement exactly one independently reversible behavior?
 
 [] Justification check: For each commit with 3+ files, did I write WHY?
 
-[] Directory split check: Different directories -> different commits?
+[] Split check: Unrelated concerns or modules -> different commits?
 
 [] Test pairing check: Each test with its implementation?
 
@@ -64,15 +60,15 @@ STOP AND VERIFY - Do not proceed until ALL boxes checked:
 \`\`\`
 
 **HARD STOP CONDITIONS:**
-- Making 1 commit from 3+ files -> **WRONG. SPLIT.**
-- Making 2 commits from 10+ files -> **WRONG. SPLIT MORE.**
+- One commit bundles independently reversible behaviors -> **WRONG. SPLIT.**
+- A commit fails to build or test without a later commit -> **WRONG. REORDER OR COMBINE.**
 - Can't justify file grouping in one sentence -> **WRONG. SPLIT.**
-- Different directories in same commit (without justification) -> **WRONG. SPLIT.**
+- Different modules in same commit without a shared behavior -> **WRONG. SPLIT.**
 
 ---
 
 ### Commit Mode
-- One commit for many files -> SPLIT
+- One commit for several behaviors -> SPLIT
 - Default to semantic style -> DETECT first
 
 ### Rebase Mode

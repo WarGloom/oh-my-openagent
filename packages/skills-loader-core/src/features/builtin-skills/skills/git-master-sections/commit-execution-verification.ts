@@ -59,7 +59,7 @@ EXECUTION_PLAN:
 <execution>
 ### 5.1 Register TODO Items
 
-Use TodoWrite to register each commit as a trackable item:
+Track each planned commit and the final verification with the session's task tracker (\`task_create\`/\`task_update\` when exposed, otherwise the todo tool):
 \`\`\`
 - [ ] Fixup: <description> -> <target-hash>
 - [ ] New: <description>
