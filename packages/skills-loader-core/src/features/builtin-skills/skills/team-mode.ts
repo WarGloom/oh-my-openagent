@@ -141,7 +141,7 @@ The first removal sets a removal-protocol marker on the lead row. Older strict m
 
 ## Automatic message delivery
 
-Messages sent via \`team_send_message\` are automatically delivered to the recipient as new conversation turns: no manual inbox polling. If a recipient is mid-turn, the message is queued and injected when its turn ends, wrapped in a \`<peer_message ...>\` envelope. The UI surfaces a brief notification with the sender's name. When reporting on teammate messages, do NOT quote the original: it has already been rendered.
+Messages sent via \`team_send_message\` reach the recipient without manual inbox polling. A message to a member wakes it; if it is mid-turn, the message is queued and injected when its turn ends, wrapped in a \`<peer_message ...>\` envelope. A message to the lead must set \`needsLeadAction\`: \`true\` when the lead must act now (name the action), \`false\` for an update that can wait. In OpenCode V2 a \`false\` message is queued for the lead's next turn without waking it. \`storedTo\` reports inbox storage and \`admittedTo\` reports host acceptance; neither is a reply. The UI surfaces a brief notification with the sender's name. When reporting on teammate messages, do NOT quote the original: it has already been rendered.
 
 ## Teammate idle state
 
