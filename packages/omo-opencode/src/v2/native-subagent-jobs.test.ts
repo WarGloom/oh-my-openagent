@@ -623,6 +623,7 @@ describe("native subagent consumer", () => {
       admissionID: originalAdmission,
       run: originalRun,
       invocation: { kind: "tool", messageID: "followup-message", toolCallID: "followup" },
+      metadata: { omoTaskID: task.id },
     })
     expect(backgroundTaskRecord.parse(f.stored.get(task.id))).toEqual(originalRecord)
     expect(put).not.toHaveBeenCalled()

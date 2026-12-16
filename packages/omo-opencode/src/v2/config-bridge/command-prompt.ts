@@ -1,6 +1,7 @@
 import type { V2CommandInvocation, V2PromptInput } from "../context-types"
 import type { CommandPart } from "./create-command-executor"
 import { z } from "zod"
+import { parseContinuationControl } from "../../features/run-continuation-state"
 
 const mentionSchema = z.object({ start: z.number(), end: z.number(), text: z.string() })
 const fileSchema = z
@@ -47,15 +48,19 @@ export function buildCommandPrompt(
     return [fileSchema.parse({ ...attributes, uri: url, ...(typeof filename === "string" ? { name: filename } : {}) })]
   })
   if (!textParts.length && !files.length) return undefined
+  const text = textParts.map((part) => part.text).join("\n")
+  const control = parseContinuationControl(textParts.filter((part) => !part.synthetic).map((part) => part.text).join("\n"))
+  const hasSyntheticPart = textParts.some((part) => part.synthetic)
   return {
     ...prompt,
-    text: textParts.map((part) => part.text).join("\n"),
+    text,
     ...(files.length || prompt.files ? { files } : {}),
-    ...(prompt.metadata || textParts.some((part) => part.synthetic)
+    ...(control || hasSyntheticPart
       ? {
           metadata: {
             ...prompt.metadata,
-            ...(textParts.some((part) => part.synthetic) ? { omoCommandParts: textParts } : {}),
+            ...(control ? { omoCommandExpansion: true } : {}),
+            ...(hasSyntheticPart ? { omoCommandParts: textParts } : {}),
           },
         }
       : {}),

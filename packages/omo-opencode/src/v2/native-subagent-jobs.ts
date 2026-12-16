@@ -214,7 +214,7 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
         run: task.nativeRun,
         invocation: input.nativeInvocation,
         prompt: input.nativePrompt ?? { text: createInternalAgentTextPart(input.prompt).text },
-        metadata: input.nativeMetadata,
+        metadata: { ...input.nativeMetadata, omoTaskID: task.id },
       },
       { signal: input.nativeSignal },
     )

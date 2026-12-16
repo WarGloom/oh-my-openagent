@@ -5,7 +5,13 @@ import type { V2ModelRef, V2PluginContext, V2Registration, V2SessionInfo } from 
 
 interface PromptHooks {
   "chat.message"?(
-    input: { sessionID: string; messageID: string; agent?: string; model?: { providerID: string; modelID: string } },
+    input: {
+      sessionID: string
+      messageID: string
+      agent?: string
+      model?: { providerID: string; modelID: string }
+      continuationControlAllowed?: boolean
+    },
     output: {
       message: Record<string, unknown>
       parts: Array<{ type: string; text?: string } & Record<string, unknown>>
@@ -90,11 +96,26 @@ export async function registerPromptHook(
         messageID: event.messageID,
       })),
     }
+    // The prompt hook sees host subagent input before the host publishes steer metadata.
+    const continuationControlAllowed =
+      session !== undefined &&
+      session.parentID === undefined &&
+      typeof event.metadata?.omoTaskID !== "string" &&
+      event.metadata?.omoCommandExpansion !== true
     await handler(
-      { sessionID: event.sessionID, messageID: event.messageID, agent: session?.agent, ...(model ? { model } : {}) },
+      {
+        sessionID: event.sessionID,
+        messageID: event.messageID,
+        agent: session?.agent,
+        ...(model ? { model } : {}),
+        ...(!continuationControlAllowed ? { continuationControlAllowed: false } : {}),
+      },
       output,
     )
-    if (event.metadata) delete event.metadata.omoCommandParts
+    if (event.metadata) {
+      delete event.metadata.omoCommandParts
+      delete event.metadata.omoCommandExpansion
+    }
     const selectedModel = output.message.model
     if (
       isRecord(selectedModel) &&
