@@ -68,6 +68,11 @@ export function clearContinuationMarker(directory: string, sessionID: string): v
   }
 }
 
+export function isContinuationBlocked(directory: string, sessionID: string): boolean {
+  const state = readContinuationMarker(directory, sessionID)?.sources.stop?.state
+  return state === "paused" || state === "stopped"
+}
+
 export function isContinuationMarkerActive(marker: ContinuationMarker | null): boolean {
   if (!marker) return false
   return Object.values(marker.sources).some((entry) => entry?.state === "active")

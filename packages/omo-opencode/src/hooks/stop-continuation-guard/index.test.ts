@@ -249,6 +249,17 @@ describe("stop-continuation-guard", () => {
     expect(guard.isStopped("some-session")).toBe(true)
   })
 
+  test("preserves children and keeps the pause across guard recreation", () => {
+    const input = createMockPluginInput()
+    const cancelled: CancelCall[] = []
+    const guard = createStopContinuationGuardHook(input, {
+      backgroundManager: createMockBackgroundManager([createBackgroundTask("running", "task-running")], cancelled),
+    })
+    guard.pause("parent-session")
+    expect(createStopContinuationGuardHook(input).isStopped("parent-session")).toBe(true)
+    expect(cancelled).toEqual([])
+  })
+
   test("should cancel only running and pending background tasks on stop", async () => {
     // given - a background manager with mixed task statuses
     const cancelCalls: CancelCall[] = []

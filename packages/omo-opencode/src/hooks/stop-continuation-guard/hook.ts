@@ -3,6 +3,7 @@ import type { BackgroundManager } from "../../features/background-agent"
 
 import {
   clearContinuationMarker,
+  isContinuationBlocked,
   readContinuationMarker,
   setContinuationMarkerSource,
 } from "../../features/run-continuation-state"
@@ -17,6 +18,8 @@ export interface StopContinuationGuard {
   event: (input: { event: { type: string; properties?: unknown } }) => Promise<void>
   "chat.message": (input: { sessionID?: string }) => Promise<void>
   stop: (sessionID: string) => void
+  pause: (sessionID: string) => void
+  resumePause: (sessionID: string) => void
   isStopped: (sessionID: string) => boolean
   clear: (sessionID: string) => void
 }
@@ -27,10 +30,9 @@ export function createStopContinuationGuardHook(
     backgroundManager?: StopContinuationBackgroundManager
   },
 ): StopContinuationGuard {
-  const stoppedSessions = new Set<string>()
+  const readStopState = (sessionID: string) => readContinuationMarker(ctx.directory, sessionID)?.sources.stop?.state
 
   const stop = (sessionID: string): void => {
-    stoppedSessions.add(sessionID)
     setContinuationMarkerSource(ctx.directory, sessionID, "stop", "stopped", "continuation stopped")
     log(`[${HOOK_NAME}] Continuation stopped for session`, { sessionID })
 
@@ -67,17 +69,10 @@ export function createStopContinuationGuardHook(
     })
   }
 
-  const isStopped = (sessionID: string): boolean => {
-    if (stoppedSessions.has(sessionID)) {
-      return true
-    }
-
-    const marker = readContinuationMarker(ctx.directory, sessionID)
-    return marker?.sources.stop?.state === "stopped"
-  }
+  const isStopped = (sessionID: string): boolean => isContinuationBlocked(ctx.directory, sessionID)
 
   const clear = (sessionID: string): void => {
-    stoppedSessions.delete(sessionID)
+    if (!isStopped(sessionID)) return
     setContinuationMarkerSource(ctx.directory, sessionID, "stop", "idle")
     log(`[${HOOK_NAME}] Continuation guard cleared for session`, { sessionID })
   }
@@ -88,7 +83,6 @@ export function createStopContinuationGuardHook(
     if (event.type === "session.deleted") {
       const sessionID = resolveSessionEventID(props)
       if (sessionID) {
-        clear(sessionID)
         clearContinuationMarker(ctx.directory, sessionID)
         log(`[${HOOK_NAME}] Session deleted: cleaned up`, { sessionID })
       }
@@ -96,15 +90,7 @@ export function createStopContinuationGuardHook(
   }
 
   const chatMessage = async ({ sessionID }: { sessionID?: string }): Promise<void> => {
-    // Intentionally no-op: stop state should persist across user messages.
-    // Previously this cleared the stop on any new user message, but that caused
-    // /stop-continuation to be ineffective — the user's very next message
-    // (including normal chat) would re-enable continuation.
-    //
-    // Stop state is now only cleared by:
-    // 1. /ulw-execute (or /ulw-loop, /ralph-loop) via explicit clear() call
-    // 2. session.deleted event
-    // 3. Future /resume-continuation command
+    // The chat adapter applies controls only after it verifies the original user input.
     void sessionID
   }
 
@@ -112,6 +98,13 @@ export function createStopContinuationGuardHook(
     event,
     "chat.message": chatMessage,
     stop,
+    pause: (sessionID) => {
+      if (isStopped(sessionID)) return
+      setContinuationMarkerSource(ctx.directory, sessionID, "stop", "paused", "continuation paused")
+    },
+    resumePause: (sessionID) => {
+      if (readStopState(sessionID) === "paused") clear(sessionID)
+    },
     isStopped,
     clear,
   }

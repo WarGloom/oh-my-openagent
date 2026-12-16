@@ -1,6 +1,6 @@
 export type ContinuationMarkerSource = "todo" | "stop" | "background-task"
 
-export type ContinuationMarkerState = "idle" | "active" | "stopped"
+export type ContinuationMarkerState = "idle" | "active" | "paused" | "stopped"
 
 export interface ContinuationMarkerSourceEntry {
   state: ContinuationMarkerState
