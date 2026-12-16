@@ -27,7 +27,9 @@ Every phase classifies evidence and risk across:
 
 ## Phase 0: Detect Unpublished Changes
 
-Run `/get-unpublished-changes` FIRST. This is the single source of truth for what changed and must include `omo pure components`, `omo opencode`, and `omo codex` layer-specific version recommendations.
+**Prerequisite:** before you spawn any reviewer, confirm that the `get-unpublished-changes` skill or the `/get-unpublished-changes` command is available in the target checkout (this repository ships both under `.agents/` and `.opencode/`). If neither is available, stop and report the missing prerequisite. Do not reconstruct the release scope by hand.
+
+Then run `/get-unpublished-changes` FIRST. This is the single source of truth for what changed and must include `omo pure components`, `omo opencode`, and `omo codex` layer-specific version recommendations.
 
 ```
 skill(name="get-unpublished-changes")
@@ -82,6 +84,8 @@ Use the `/get-unpublished-changes` output as the starting point — it already g
 
 Launch ALL agents in a single turn. Every agent uses `run_in_background=true`. No sequential launches.
 
+The examples select each lane by category or named agent. Do not add a model field. Add `required_model="<provider/model>"` only when the user explicitly pinned an exact model for this review; it disables fallback to other models. On an OpenCode V2 host you may give every launch the same `completion_group="pre-publish-review"`; elsewhere omit it. Either way, Phase 3 collects each lane separately.
+
 ### Layer 1: Ultrabrain Per-Change Analysis (up to 10)
 
 For each change group, spawn one ultrabrain agent. Each gets only its portion of the diff — not the full changeset.
@@ -89,7 +93,6 @@ For each change group, spawn one ultrabrain agent. Each gets only its portion of
 ```
 task(
   category="ultrabrain",
-  model="gpt-5.6-sol",
   run_in_background=true,
   load_skills=[],
   description="Deep analysis: {GROUP_NAME}",
@@ -166,7 +169,6 @@ Spawn a sub-agent that loads the `/review-work` skill. The review-work skill run
 ```
 task(
   category="unspecified-high",
-  model="gpt-5.6-sol",
   run_in_background=true,
   load_skills=["review-work"],
   description="Run /review-work on all unpublished changes",
@@ -197,7 +199,6 @@ The oracle gets the full picture — all commits, full diff stat, and changed fi
 ```
 task(
   subagent_type="oracle",
-  model="gpt-5.6-sol",
   run_in_background=true,
   load_skills=[],
   description="Oracle: overall release synthesis and version bump recommendation",
@@ -228,7 +229,7 @@ task(
 {Read and include full content of KEY changed files — focus on public API surfaces, config schemas, agent definitions, hook registrations, tool registrations}
 </file_contents>
 
-You are the final gate before an npm publish. 10 ultrabrain agents are reviewing individual changes and the review-work gate reviewer is doing the holistic review. Your job is the bird's-eye view that those focused reviews might miss.
+You are the final gate before an npm publish. Up to 10 ultrabrain agents are reviewing individual changes and the review-work gate reviewer is doing the holistic review. Your job is the bird's-eye view that those focused reviews might miss.
 
 SYNTHESIS CHECKLIST:
 
@@ -297,7 +298,7 @@ OUTPUT FORMAT:
 
 ## Phase 3: Collect Results
 
-Wait for the all-complete background task notification, then collect each result via `background_output(task_id="...")`.
+Results arrive per lane: each background task reports its own completion or failure. A shared `completion_group` on an OpenCode V2 host batches ready reports, but a failure still arrives at once. Do not wait for one combined notification. As each lane reports, inspect its delivered result or error and update the table below. Use `background_output(task_id="bg_...")` only for a missing or truncated result, history, or diagnostics. A lane that errored or ended without a verdict is INCONCLUSIVE. Continue to Phase 4 only when every required lane has a terminal entry.
 
 Track completion in a table:
 
@@ -318,7 +319,8 @@ Do NOT deliver the final report until ALL agents have completed.
 **BLOCK** if:
 - Oracle verdict is BLOCK
 - Any ultrabrain found CRITICAL blocking issues
-- Review-work failed on any MAIN agent
+- Review-work returned FAILED or INCONCLUSIVE (a QA FAIL, a gate REJECT, or no gate verdict)
+- Any required agent ended without a verdict
 
 **RISKY** if:
 - Oracle verdict is RISKY
