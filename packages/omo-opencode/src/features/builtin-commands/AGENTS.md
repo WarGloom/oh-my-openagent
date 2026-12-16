@@ -22,7 +22,8 @@ Registry of built-in commands shipped inside the plugin. Each command is a templ
 | `goal` | `templates/goal.ts` | Persistent thread objective (set / pause / resume / clear); replaces removed `/ralph-loop`, `/ulw-loop`, `/cancel-ralph` |
 | `refactor` | `templates/refactor.ts` | LSP + AST-grep refactoring |
 | `ulw-execute` | `templates/ulw-execute.ts` | Prometheus plan executor |
-| `stop-continuation` | `templates/stop-continuation.ts` | Stop all continuations (todo enforcer, ralph loop, goal, boulder) |
+| `stop-continuation` | `templates/stop-continuation.ts` | An explicit user `/stop-continuation` persists a hard stop that blocks idle continuation. A skill invocation only pauses continuation and keeps the goal, plan, and background tasks. |
+| `resume-continuation` | `commands.ts` | Release a temporary pause or an explicit hard stop for this session; work waiting for user input or approval stays blocked. |
 | `handoff` | `templates/handoff.ts` | Session context summary |
 | `remove-ai-slops` | `templates/remove-ai-slops.ts` | AI code smell cleanup |
 | `hyperplan` | `templates/hyperplan.ts` | Adversarial team-mode planning |
