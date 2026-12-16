@@ -194,6 +194,8 @@ ${todoList}`
     return
   }
 
+  if (isContinuationStopped?.(sessionID)) return
+
   const arbiter = getNativeIdleArbiter(ctx)
 
   if (injectionState) {
@@ -234,6 +236,7 @@ ${todoList}`
           settleMs: 0,
           queueBehavior: "defer",
           semanticDedupeHoldMs: CONTINUATION_COOLDOWN_MS,
+          shouldDispatch: () => !isContinuationStopped?.(sessionID),
           input,
         })
     if (promptResult.status === "failed") {
@@ -261,6 +264,7 @@ ${todoList}`
           source: HOOK_NAME,
           settleMs: 0,
           queueBehavior: "enqueue",
+          shouldDispatch: () => !isContinuationStopped?.(sessionID),
           input,
         })
         if (isInternalPromptDispatchAccepted(queuedResult)) {

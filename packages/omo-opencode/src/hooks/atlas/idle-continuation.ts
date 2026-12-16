@@ -41,7 +41,7 @@ export async function injectContinuation(input: {
   worktreePath?: string
   idleSettleMs?: number
 }): Promise<void> {
-  if (input.sessionState.lifecycleActive === false) return
+  if (input.sessionState.lifecycleActive === false || input.options?.isContinuationStopped?.(input.sessionID)) return
   const remaining = input.progress.total - input.progress.completed
   if (input.sessionState.isInjectingContinuation) {
     scheduleRetry({
@@ -81,6 +81,8 @@ export async function injectContinuation(input: {
       return
     }
 
+    if (input.options?.isContinuationStopped?.(input.sessionID)) return
+
     const result = await injectBoulderContinuation({
       ctx: input.ctx,
       sessionID: input.sessionID,
@@ -94,6 +96,7 @@ export async function injectContinuation(input: {
       backgroundManager: input.options?.backgroundManager,
       sessionState: input.sessionState,
       idleSettleMs: input.idleSettleMs,
+      isContinuationStopped: input.options?.isContinuationStopped,
     })
 
     if (result === "injected") {
@@ -115,7 +118,7 @@ export async function injectContinuation(input: {
       return
     }
 
-    if (result === "skipped_active_session") {
+    if (result === "skipped_active_session" && !input.options?.isContinuationStopped?.(input.sessionID)) {
       scheduleRetry({
         ctx: input.ctx,
         sessionID: input.sessionID,

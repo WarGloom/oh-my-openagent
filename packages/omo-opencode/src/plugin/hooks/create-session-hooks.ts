@@ -31,6 +31,7 @@ import {
   createNativeEditionNudgeHook,
 } from "../../hooks"
 import { createGoalHook } from "../../hooks/goal"
+import { isContinuationBlocked } from "../../features/run-continuation-state"
 import { detectExternalNotificationPlugin, getNotificationConflictWarning, log } from "../../shared"
 import { safeCreateHook } from "../../shared/safe-create-hook"
 import { sessionExists } from "../../tools"
@@ -173,6 +174,9 @@ export function createSessionHooks(args: {
       ? safeHook("goal", () =>
           createGoalHook(ctx, {
             projectDir: ctx.directory,
+            isContinuationStopped: isHookEnabled("stop-continuation-guard")
+              ? (sessionID) => isContinuationBlocked(ctx.directory, sessionID)
+              : undefined,
             autoStart: pluginConfig.goal?.auto_start ?? false,
             ultrawork: pluginConfig.default_mode?.ultrawork ?? false,
             getSessionExists: async (sessionId) => await sessionExists(sessionId),

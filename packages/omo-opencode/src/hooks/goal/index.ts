@@ -21,6 +21,7 @@ export type GoalHookOptions = {
   readonly autoStart?: boolean
   readonly ultrawork?: boolean
   readonly getSessionExists?: (sessionID: string) => Promise<boolean>
+  readonly isContinuationStopped?: (sessionID: string) => boolean
   readonly hasMonitorWork?: (sessionID: string) => boolean
   readonly hasBackgroundWork?: (sessionID: string) => boolean
 }
@@ -94,7 +95,7 @@ export function createGoalHook(ctx: PluginInput, options: GoalHookOptions): Goal
     if (goal === null || goal.status !== "active") {
       return
     }
-    if (hasPendingWork(sessionID)) {
+    if (options.isContinuationStopped?.(sessionID) || hasPendingWork(sessionID)) {
       return
     }
     if (inFlightContinuations.has(sessionID)) {
@@ -120,7 +121,7 @@ export function createGoalHook(ctx: PluginInput, options: GoalHookOptions): Goal
         settleMs: 150,
         queueBehavior: "defer",
         shouldDispatch: () => {
-          if (hasPendingWork(sessionID)) return false
+          if (options.isContinuationStopped?.(sessionID) || hasPendingWork(sessionID)) return false
           Object.assign(promptInput.body, getLiveParentPromptSelection(sessionID))
           return true
         },

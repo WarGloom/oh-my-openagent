@@ -31,6 +31,7 @@ export async function injectBoulderContinuation(input: {
   backgroundManager?: BackgroundTaskStatusProvider
   sessionState: SessionState
   idleSettleMs?: number
+  isContinuationStopped?: (sessionID: string) => boolean
 }): Promise<BoulderContinuationResult> {
   const {
     ctx,
@@ -45,6 +46,7 @@ export async function injectBoulderContinuation(input: {
     backgroundManager,
     sessionState,
     idleSettleMs,
+    isContinuationStopped,
   } = input
 
   const hasRunningBgTasks = backgroundManager
@@ -93,6 +95,8 @@ export async function injectBoulderContinuation(input: {
       : undefined
     const launchVariant = promptContext.model?.variant
 
+    if (isContinuationStopped?.(sessionID)) return "skipped_active_session"
+
     const arbiter = getNativeIdleArbiter(ctx)
     const promptResult = arbiter
       ? await arbiter.admit(sessionID, prompt, HOOK_NAME)
@@ -104,6 +108,7 @@ export async function injectBoulderContinuation(input: {
           settleMs: idleSettleMs,
           queueBehavior: "defer",
           semanticDedupeHoldMs: CONTINUATION_COOLDOWN_MS,
+          shouldDispatch: () => !isContinuationStopped?.(sessionID),
           input: {
             path: { id: sessionID },
             body: {
