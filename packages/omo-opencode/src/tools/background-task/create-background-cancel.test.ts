@@ -10,7 +10,7 @@ import type { ToolContext } from "@opencode-ai/plugin/tool"
 import type { BackgroundManager, BackgroundTask } from "../../features/background-agent"
 import type { BackgroundCancelClient } from "./tools"
 import { createBackgroundCancel } from "./create-background-cancel"
-import { unsafeTestValue } from "../../../test-support/unsafe-test-value"
+import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
 
 const projectDir = "/Users/yeongyu/local-workspaces/oh-my-opencode"
 
