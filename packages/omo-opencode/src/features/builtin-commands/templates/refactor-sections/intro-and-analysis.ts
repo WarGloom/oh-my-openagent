@@ -47,7 +47,7 @@ Performs intelligent, deterministic refactoring with full codebase awareness. Un
 1. **Understands your intent** - Analyzes what you actually want to achieve
 2. **Maps the codebase** - Builds a definitive codemap before touching anything
 3. **Assesses risk** - Evaluates test coverage and determines verification strategy
-4. **Plans meticulously** - Creates a detailed plan with Plan agent
+4. **Plans meticulously** - Creates a detailed plan with a planning worker
 5. **Executes precisely** - Step-by-step refactoring with LSP and AST-grep
 6. **Verifies constantly** - Runs tests after each change to ensure zero regression
 
@@ -94,17 +94,15 @@ Should I proceed with [recommendation], or would you prefer differently?
 
 ## Step 0.3: Create Initial Todos
 
-**IMMEDIATELY after understanding the request, create todos:**
+**IMMEDIATELY after understanding the request, create these items with the session's task tracker (\`task_create\`/\`task_update\` when exposed, otherwise the todo tool), all pending:**
 
 \`\`\`
-TodoWrite([
-  {"id": "phase-1", "content": "PHASE 1: Codebase Analysis - launch parallel explore agents", "status": "pending", "priority": "high"},
-  {"id": "phase-2", "content": "PHASE 2: Build Codemap - map dependencies and impact zones", "status": "pending", "priority": "high"},
-  {"id": "phase-3", "content": "PHASE 3: Test Assessment - analyze test coverage and verification strategy", "status": "pending", "priority": "high"},
-  {"id": "phase-4", "content": "PHASE 4: Plan Generation - invoke Plan agent for detailed refactoring plan", "status": "pending", "priority": "high"},
-  {"id": "phase-5", "content": "PHASE 5: Execute Refactoring - step-by-step with continuous verification", "status": "pending", "priority": "high"},
-  {"id": "phase-6", "content": "PHASE 6: Final Verification - full test suite and regression check", "status": "pending", "priority": "high"}
-])
+- phase-1: PHASE 1: Codebase Analysis - map target, dependents, patterns, tests and boundaries
+- phase-2: PHASE 2: Build Codemap - map dependencies and impact zones
+- phase-3: PHASE 3: Test Assessment - analyze test coverage and verification strategy
+- phase-4: PHASE 4: Plan Generation - request a detailed refactoring plan from a planning worker
+- phase-5: PHASE 5: Execute Refactoring - step-by-step with continuous verification
+- phase-6: PHASE 6: Final Verification - full test suite and regression check
 \`\`\`
 
 ---
@@ -113,55 +111,20 @@ TodoWrite([
 
 **Mark phase-1 as in_progress.**
 
-## 1.1: Launch Parallel Explore Agents (BACKGROUND)
+## 1.1: Map the Change (Parallel Where Independent)
 
-Fire ALL of these simultaneously using \`call_omo_agent\`:
+Answer these questions with evidence (file paths, line numbers):
+- Where is [TARGET] defined, and how is it used?
+- What imports, uses, or depends on [TARGET]?
+- Which similar patterns and established conventions exist?
+- Which tests cover [TARGET] (test files, case names, coverage indicators)?
+- Which module boundaries, layers, and design patterns surround it?
 
-\`\`\`
-// Agent 1: Find the refactoring target
-call_omo_agent(
-  subagent_type="explore",
-  run_in_background=true,
-  prompt="Find all occurrences and definitions of [TARGET].${" "}
-  Report: file paths, line numbers, usage patterns."
-)
+Split the questions by missing evidence. Give an independent question that needs its own search to a background explorer (\`task(subagent_type="explore", run_in_background=true, load_skills=[], description="...", prompt="...")\`, or \`call_omo_agent\` where the session exposes it), one distinct scope per explorer. Answer the rest yourself with the direct tools below.
 
-// Agent 2: Find related code
-call_omo_agent(
-  subagent_type="explore",${" "}
-  run_in_background=true,
-  prompt="Find all code that imports, uses, or depends on [TARGET].
-  Report: dependency chains, import graphs."
-)
+## 1.2: Direct Tool Exploration
 
-// Agent 3: Find similar patterns
-call_omo_agent(
-  subagent_type="explore",
-  run_in_background=true,
-  prompt="Find similar code patterns to [TARGET] in the codebase.
-  Report: analogous implementations, established conventions."
-)
-
-// Agent 4: Find tests
-call_omo_agent(
-  subagent_type="explore",
-  run_in_background=true,
-  prompt="Find all test files related to [TARGET].
-  Report: test file paths, test case names, coverage indicators."
-)
-
-// Agent 5: Architecture context
-call_omo_agent(
-  subagent_type="explore",
-  run_in_background=true,
-  prompt="Find architectural patterns and module organization around [TARGET].
-  Report: module boundaries, layer structure, design patterns in use."
-)
-\`\`\`
-
-## 1.2: Direct Tool Exploration (WHILE AGENTS RUN)
-
-While background agents are running, use direct tools:
+Use direct tools for the questions you keep. Do not repeat a search that an explorer already covers:
 
 ### LSP Tools for Precise Analysis:
 
@@ -198,11 +161,7 @@ grep(pattern="[search_term]", path="src/", include="*.ts")
 
 ## 1.3: Collect Background Results
 
-\`\`\`
-background_output(task_id="[agent_1_id]")
-background_output(task_id="[agent_2_id]")
-...
-\`\`\`
+Inspect every delivered explorer result or error before you complete the map. Use \`background_output\` with the launch ID (\`bg_...\`) only for missing or truncated output, history, or diagnostics.
 
 **Mark phase-1 as completed after all results collected.**
 

@@ -57,6 +57,9 @@ for (file of changedFiles) {
 - Lint: CLEAN
 - Build: SUCCESS
 
+### Commits
+- [Commits created with explicit user authorization, or the proposed commit boundaries]
+
 ### No Regressions Detected
 All existing tests pass. No new errors introduced.
 \`\`\`
@@ -82,7 +85,7 @@ All existing tests pass. No new errors introduced.
 - Verify after every change
 - Follow existing codebase patterns
 - Keep todos updated in real-time
-- Commit at logical checkpoints
+- Commit at verified checkpoints only with explicit user authorization; otherwise propose the boundaries
 - Report issues immediately
 
 ## ABORT CONDITIONS
@@ -112,7 +115,7 @@ Use the \`ast-grep\` skill helper or \`sg\` CLI for structural transformations.
 
 ## Agents
 - \`explore\`: Parallel codebase pattern discovery
-- \`plan\`: Detailed refactoring plan generation
+- planning worker (\`task\` with a category): Detailed refactoring plan generation
 - \`oracle\`: Read-only consultation for complex architectural decisions and debugging
 - \`librarian\`: **Use proactively** when encountering deprecated methods or library migration tasks. Query official docs and OSS examples for modern replacements.
 

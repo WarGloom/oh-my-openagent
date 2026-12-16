@@ -71,19 +71,7 @@ ls -la *_test.go
 
 ## 3.2: Analyze Test Coverage
 
-\`\`\`
-// Find all tests related to target
-call_omo_agent(
-  subagent_type="explore",
-  run_in_background=false,  // Need this synchronously
-  prompt="Analyze test coverage for [TARGET]:
-  1. Which test files cover this code?
-  2. What test cases exist?
-  3. Are there integration tests?
-  4. What edge cases are tested?
-  5. Estimated coverage percentage?"
-)
-\`\`\`
+Use the test inventory from Phase 1. Identify which test files and cases cover [TARGET], whether integration tests exist, and which edge cases are tested. Report measured coverage where a coverage tool exists; label any estimate as unmeasured. If evidence is still missing, ask one available explorer one focused question.
 
 ## 3.3: Determine Verification Strategy
 
