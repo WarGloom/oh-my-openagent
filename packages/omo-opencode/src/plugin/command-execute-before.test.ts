@@ -21,7 +21,7 @@ describe("createCommandExecuteBeforeHandler", () => {
   test("#given /stop-continuation #when command.execute.before runs #then continuation mechanisms stop", async () => {
     // given
     const stop = mock(() => {})
-    const cancelAllCountdowns = mock(() => {})
+    const cancelCountdown = mock(() => {})
     const clearGoal = mock(() => true)
     const handler = createCommandExecuteBeforeHandler(
       unsafeTestValue({
@@ -31,7 +31,7 @@ describe("createCommandExecuteBeforeHandler", () => {
             stop,
           },
           todoContinuationEnforcer: {
-            cancelAllCountdowns,
+            cancelCountdown,
           },
           goal: {
             clearGoal,
@@ -54,7 +54,7 @@ describe("createCommandExecuteBeforeHandler", () => {
 
     // then
     expect(stop).toHaveBeenCalledWith("ses-loop")
-    expect(cancelAllCountdowns).toHaveBeenCalledTimes(1)
+    expect(cancelCountdown).toHaveBeenCalledWith("ses-loop")
     expect(clearGoal).toHaveBeenCalledWith("ses-loop")
   })
 

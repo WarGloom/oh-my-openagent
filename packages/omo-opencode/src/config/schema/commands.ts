@@ -5,6 +5,7 @@ export const BuiltinCommandNameSchema = z.enum([
   "refactor",
   "ulw-execute",
   "stop-continuation",
+  "resume-continuation",
   "remove-ai-slops",
   "hyperplan",
 ])

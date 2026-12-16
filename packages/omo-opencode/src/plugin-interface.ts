@@ -111,6 +111,7 @@ export function createPluginInterface(args: {
 
     "command.execute.before": createCommandExecuteBeforeHandler({
       directory: ctx.directory,
+      client: ctx.client,
       hooks,
       mcpManager: managers.skillMcpManager,
       notify: (message) => showSkillSecurityNotice(ctx, message),

@@ -16,6 +16,7 @@ export type ChatMessageHandlerOutput = {
 
 export type ChatMessageInput = {
   readonly sessionID: string
+  readonly continuationControlAllowed?: boolean
   readonly agent?: string
   readonly model?: { readonly providerID: string; readonly modelID: string; readonly variant?: string }
 }
@@ -30,8 +31,6 @@ export type SessionModelSelection = {
   readonly variant?: string
 }
 
-export type WorkStartingCommand = "ulw-execute" | "ralph-loop" | "ulw-loop"
-
 type ChatMessageHook = {
   "chat.message"?: (input: ChatMessageInput, output: ChatMessageHandlerOutput) => Promise<void>
 }
@@ -39,6 +38,8 @@ type ChatMessageHook = {
 type StopContinuationGuard = {
   "chat.message"?: (input: ChatMessageInput) => Promise<void>
   stop?: (sessionID: string) => void
+  pause: (sessionID: string) => void
+  resumePause: (sessionID: string) => void
   isStopped: (sessionID: string) => boolean
   clear: (sessionID: string) => void
 }
@@ -53,7 +54,8 @@ type GoalHook = {
 }
 
 type TodoContinuationEnforcerHook = {
-  cancelAllCountdowns: () => void
+  cancelCountdown: (sessionID: string) => void
+  resumeInterrupted: (sessionID: string) => boolean
 }
 
 export type ChatMessageHooks = {

@@ -1,7 +1,6 @@
 import type { OhMyOpenCodeConfig } from "../config"
 
 import { updateSessionAgent } from "../features/claude-code-session-state"
-import { detectSlashCommand, extractPromptText } from "../hooks/auto-slash-command/detector"
 import { isRuntimeFallbackRetryTextParts, isSyntheticOrInternalOnlyTextParts, log } from "../shared"
 import { applyUltraworkModelOverrideOnMessage } from "./ultrawork-model-override"
 import { clearSessionPromptParams, getSessionPromptParams } from "../shared/session-prompt-params-state"
@@ -12,6 +11,7 @@ import { notifyWhenModelCacheIsMissing } from "./chat-message/model-cache-warnin
 import { recordSessionModel, getStoredMainSessionModel } from "./chat-message/session-model"
 import { runUlwExecuteHookIfApplicable } from "./chat-message/ulw-execute-message"
 import { consumeNativeGoalCommandMarker } from "./command-execute-before"
+import { parseContinuationControl } from "../features/run-continuation-state"
 import { stopContinuation } from "./stop-continuation"
 import type {
   ChatMessageHandlerOutput,
@@ -101,13 +101,35 @@ export function createChatMessageHandler(args: {
     }
 
     const originalPromptText = extractGoalPromptText(output.parts)
-    const slashCommand = detectSlashCommand(extractPromptText(output.parts))
-    if (slashCommand?.command === "stop-continuation") {
-      stopContinuation({
-        directory: ctx.directory,
-        hooks,
-        sessionID: input.sessionID,
-      })
+    const { sessionID } = input
+    const control =
+      !nativeGoalCommand &&
+      input.continuationControlAllowed !== false &&
+      (output.message.role === undefined || output.message.role === "user") &&
+      output.parts.every((part) => part.type === "text")
+        ? parseContinuationControl(originalPromptText)
+        : undefined
+    const guard = hooks.stopContinuationGuard
+    switch (control) {
+      case "stop":
+        stopContinuation({ directory: ctx.directory, hooks, sessionID })
+        break
+      case "pause":
+      case "interrupt":
+        guard?.pause(sessionID)
+        hooks.todoContinuationEnforcer?.cancelCountdown(sessionID)
+        break
+      case "resume":
+        guard?.clear(sessionID)
+        hooks.todoContinuationEnforcer?.resumeInterrupted(sessionID)
+        break
+      case "continue":
+        guard?.resumePause(sessionID)
+        if (!guard?.isStopped(sessionID)) hooks.todoContinuationEnforcer?.resumeInterrupted(sessionID)
+        break
+      case "start":
+      case undefined:
+        break
     }
 
     const isFirstMessage = firstMessageVariantGate.shouldOverride(input.sessionID)
@@ -130,13 +152,17 @@ export function createChatMessageHandler(args: {
       runtimeFallbackEnabled,
     })
     await runUlwExecuteHookIfApplicable(hooks, input, output)
+    if (control === "start" && hooks.ulwExecute) {
+      guard?.clear(sessionID)
+      hooks.todoContinuationEnforcer?.resumeInterrupted(sessionID)
+    }
     notifyWhenModelCacheIsMissing(pluginContext.client.tui)
     try {
       handleGoalMessage({
         hooks,
         input,
         output,
-        isFirstMessage,
+        isFirstMessage: isFirstMessage && control === undefined,
         pluginConfig,
         nativeGoalCommand,
         originalPromptText,

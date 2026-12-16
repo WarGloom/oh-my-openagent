@@ -75,11 +75,14 @@ $ARGUMENTS
       argumentHint: "[plan-name] [--worktree <path>] [--make-pr] [--ship] [--light]",
     },
     "stop-continuation": {
-      description:
-        "(builtin) Stop all continuation mechanisms (ralph loop, todo continuation, boulder) for this session",
+      description: "(builtin) Persist a hard stop for this session",
       template: `<command-instruction>
 ${STOP_CONTINUATION_TEMPLATE}
 </command-instruction>`,
+    },
+    "resume-continuation": {
+      description: "(builtin) Release the continuation pause or hard stop for this session",
+      template: "Continue eligible work in this session. Leave tasks waiting for user input or approval blocked.",
     },
     "remove-ai-slops": {
       description: "(builtin) Remove AI-generated code smells from branch changes and critically review the results",

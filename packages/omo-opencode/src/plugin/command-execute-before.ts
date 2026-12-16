@@ -1,7 +1,7 @@
 import type { CreatedHooks } from "../create-hooks"
 import { parseGoalCommand } from "../hooks/goal/command-arguments"
-import { log } from "../shared/logger"
-import { stopContinuation } from "./stop-continuation"
+import { canDeliverContinuationResume, stopContinuation } from "./stop-continuation"
+import type { PluginContext } from "./types"
 import type { SkillMcpManager } from "../features/skill-mcp-manager"
 
 type CommandExecuteBeforeInput = {
@@ -46,6 +46,7 @@ function hasPartsOutput(value: unknown): value is CommandExecuteBeforeOutput {
 export function createCommandExecuteBeforeHandler(args: {
   directory: string
   hooks: CreatedHooks
+  client?: PluginContext["client"]
   mcpManager?: SkillMcpManager
   notify?: (message: string) => void
 }): (input: CommandExecuteBeforeInput, output: CommandExecuteBeforeOutput) => Promise<void> {
@@ -60,13 +61,31 @@ export function createCommandExecuteBeforeHandler(args: {
       args.notify?.(message)
       return
     }
-    await hooks.autoSlashCommand?.["command.execute.before"]?.(input, output)
-
     const normalizedCommand = input.command.toLowerCase()
     const sessionID = input.sessionID
-    if (normalizedCommand === "stop-continuation" && sessionID) {
-      stopContinuation({ directory, hooks, sessionID })
+    if (sessionID) {
+      if (normalizedCommand === "stop-continuation") {
+        stopContinuation({ directory, hooks, sessionID })
+        output.parts.length = 0
+        return
+      }
+      if (normalizedCommand === "resume-continuation") {
+        const guard = hooks.stopContinuationGuard
+        const wasStopped = guard?.isStopped(sessionID) === true
+        if (wasStopped) guard?.clear(sessionID)
+        const wasInterrupted = hooks.todoContinuationEnforcer?.resumeInterrupted(sessionID) === true
+        const eligible = (wasStopped || wasInterrupted) && args.client && await canDeliverContinuationResume({
+          client: args.client,
+          directory,
+          sessionID,
+          hasActiveGoal: hooks.goal?.getGoal(sessionID)?.status === "active",
+        })
+        if (!eligible || guard?.isStopped(sessionID)) output.parts.length = 0
+        return
+      }
     }
+
+    await hooks.autoSlashCommand?.["command.execute.before"]?.(input, output)
 
     if (hooks.goal && sessionID && normalizedCommand === "goal") {
       const parsed = parseGoalCommand(input.arguments)
@@ -95,13 +114,8 @@ export function createCommandExecuteBeforeHandler(args: {
 
     if (hooks.ulwExecute && normalizedCommand === "ulw-execute" && hasPartsOutput(output)) {
       await hooks.ulwExecute["command.execute.before"]?.(input, output)
-      if (hooks.stopContinuationGuard?.isStopped(sessionID)) {
-        hooks.stopContinuationGuard.clear(sessionID)
-        log("[stop-continuation] Stop state cleared by native command", {
-          sessionID,
-          command: normalizedCommand,
-        })
-      }
+      if (hooks.stopContinuationGuard?.isStopped(sessionID)) hooks.stopContinuationGuard.clear(sessionID)
+      hooks.todoContinuationEnforcer?.resumeInterrupted(sessionID)
     }
   }
 }

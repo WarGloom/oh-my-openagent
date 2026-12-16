@@ -57,6 +57,8 @@ function createStopContinuationGuardMock(isStopped: boolean) {
     guard: {
       "chat.message": async () => {},
       stop: () => {},
+      pause: () => {},
+      resumePause: () => {},
       isStopped: (sessionID: string) => {
         isStoppedCalls.push(sessionID)
         return isStopped
@@ -249,6 +251,8 @@ describe("createChatMessageHandler - first message hook ordering", () => {
         })
       },
       stop: () => {},
+      pause: () => {},
+      resumePause: () => {},
       isStopped: () => false,
       clear: () => {},
     }
@@ -482,7 +486,7 @@ describe("createChatMessageHandler - /ulw-execute integration", () => {
 })
 
 describe("createChatMessageHandler - goal command handling and stop continuation clearing", () => {
-  test("clears stop state before raw /ulw-execute resumes work through chat.message", async () => {
+  test("does not let a bare ULW template clear a stop", async () => {
     // given
     const stopContinuationGuard = createStopContinuationGuardMock(true)
     const ulwExecuteCalls: string[] = []
@@ -501,8 +505,8 @@ describe("createChatMessageHandler - goal command handling and stop continuation
 
     // then
     expect(ulwExecuteCalls).toEqual(["test-session"])
-    expect(stopContinuationGuard.isStoppedCalls).toEqual(["test-session"])
-    expect(stopContinuationGuard.clearCalls).toEqual(["test-session"])
+    expect(stopContinuationGuard.isStoppedCalls).toEqual([])
+    expect(stopContinuationGuard.clearCalls).toEqual([])
   })
 
   test("does not clear stop state for /goal <objective>", async () => {
@@ -661,7 +665,7 @@ describe("createChatMessageHandler - goal command handling and stop continuation
     expect(goalMock.pauseGoalCalls).toEqual(["test-session"])
     expect(goalMock.resumeGoalCalls).toEqual(["test-session"])
     expect(goalMock.clearGoalCalls).toEqual(["test-session"])
-    expect(stopContinuationGuard.isStoppedCalls).toEqual(["test-session"])
+    expect(stopContinuationGuard.isStoppedCalls).toEqual([])
     expect(stopContinuationGuard.clearCalls).toHaveLength(0)
   })
 })
@@ -800,6 +804,7 @@ describe("createChatMessageHandler - /goal raw slash fallback", () => {
       directory,
       client: {
         session: {
+          messages: async () => ({ data: [] }),
           promptAsync: async (input: { body: { parts: ChatMessagePart[] } }) => {
             dispatched.push(input.body.parts)
             return {}

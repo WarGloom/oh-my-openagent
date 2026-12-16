@@ -338,7 +338,8 @@ Commands are slash-triggered workflows that execute predefined templates.
 | `/goal`              | Set, show, pause, resume, or clear the active thread goal                                  |
 | `/refactor`          | Intelligent refactoring with LSP, AST-grep, architecture analysis, and TDD verification    |
 | `/ulw-execute`        | Execute a work plan in this session                                                        |
-| `/stop-continuation` | Stop all continuation mechanisms (todo continuation, Goal, boulder) for this session       |
+| `/stop-continuation` | Persist a hard stop for this session                                                        |
+| `/resume-continuation` | Release the continuation pause or hard stop for this session                             |
 | `/remove-ai-slops`   | Remove AI-generated code smells from branch changes and review the result                   |
 | `/handoff`           | Create a detailed context summary for continuing work in a new session                     |
 | `/hyperplan`         | Load the `hyperplan` skill and run an adversarial `team_create` planning workflow (requires `team_mode.enabled: true`)      |
@@ -431,9 +432,13 @@ The main agent executes the approved work plan in the same session: it injects t
 
 ### /stop-continuation
 
-**Purpose**: Stop all continuation mechanisms for this session
+Stops automatic continuation for this session across restarts. The command clears the session goal, cancels its active background tasks, and clears a work plan only if the session owns it exclusively. Questions and corrections do not lift the stop.
 
-Stops todo continuation, clears the active Goal, and clears boulder state. Use when you want the agent to stop its current multi-step workflow.
+A standalone pause request or agent invocation of the stop skill only pauses automatic continuation. It preserves goals, plans, and background tasks. Say `погоди` to pause, or say `continue` or `продолжай` on its own to release a temporary pause.
+
+### /resume-continuation
+
+Release the current session's pause or hard stop. The native command sends one user prompt if it releases a block and work can continue. An explicit user `/ulw-execute` also releases the stop. Neither command restores cancelled work or overrides a task that waits for user input.
 
 ### /handoff
 

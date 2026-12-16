@@ -7,7 +7,6 @@ import { isTrackedBtwSideSession } from "../features/btw-side"
 import { getMainSessionID } from "../features/claude-code-session-state"
 import { log, replaceToolArgs } from "../shared"
 import { resolveSessionAgent } from "./session-agent-resolver"
-import { stopContinuation } from "./stop-continuation"
 import { assertExecutorSelection } from "../shared/delegated-executor-requirement"
 import { getV2BackgroundJobs } from "../v2/create-plugin-input"
 
@@ -146,13 +145,14 @@ export function createToolExecuteBeforeHandler(args: {
       }
     }
 
-    if (input.tool === "skill") {
-      const rawName = typeof output.args.name === "string" ? output.args.name : undefined
-      const command = rawName?.replace(/^\//, "").toLowerCase()
+    if (normalizedToolName === "skill") {
+      const rawName = typeof output.args.id === "string" ? output.args.id : output.args.name
+      const command = typeof rawName === "string" ? rawName.replace(/^\//, "").toLowerCase() : undefined
       const sessionID = input.sessionID || getMainSessionID()
 
-      if (command === "stop-continuation" && sessionID) {
-        stopContinuation({ directory: ctx.directory, hooks, sessionID })
+      if (command === "stop-continuation" && input.sessionID) {
+        hooks.stopContinuationGuard?.pause(input.sessionID)
+        hooks.todoContinuationEnforcer?.cancelCountdown(input.sessionID)
       }
 
       if (command === "goal" && sessionID && hooks.goal) {
@@ -167,18 +167,6 @@ export function createToolExecuteBeforeHandler(args: {
         }
       }
 
-      // Clear stop state when user explicitly resumes work via work-starting commands.
-      // This ensures /stop-continuation persists until the user intentionally restarts.
-      const workStartingCommands = ["ulw-execute"]
-      if (workStartingCommands.includes(command ?? "") && sessionID) {
-        if (hooks.stopContinuationGuard?.isStopped(sessionID)) {
-          hooks.stopContinuationGuard.clear(sessionID)
-          log("[stop-continuation] Stop state cleared by work-starting command", {
-            sessionID,
-            command,
-          })
-        }
-      }
     }
     if (
       execution.approved &&
