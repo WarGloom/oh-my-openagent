@@ -246,7 +246,7 @@ The eight LSP aliases are served by the built-in LSP MCP and are not registry re
 
 ## TEAM MODE
 
-Team Mode is off by default. Enable it with `team_mode.enabled` in `.opencode/oh-my-opencode.jsonc` or user configuration, then restart OpenCode.
+Team Mode is off by default. Enable it with `team_mode.enabled` in the project `.omo/omo.jsonc` or the user `~/.omo/omo.jsonc`, then restart OpenCode.
 
 Members declared as `kind: "subagent_type"` are direct agents. Members declared as `kind: "category"` are routed through `sisyphus-junior`.
 

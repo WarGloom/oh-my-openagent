@@ -112,7 +112,7 @@ $ARGUMENTS
     },
     hyperplan: {
       description:
-        "(builtin) Adversarial multi-agent planning via team-mode (5 hostile category members cross-critique, lead synthesizes)",
+        "(builtin) Adversarial multi-agent planning via team-mode (four required hostile category members plus an optional researcher cross-critique, lead formalizes)",
       template: `<command-instruction>
 ${HYPERPLAN_TEMPLATE}
 </command-instruction>`,

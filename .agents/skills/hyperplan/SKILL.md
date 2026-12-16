@@ -1,6 +1,6 @@
 ---
 name: hyperplan
-description: "Adversarial multi-agent planning skill. Self-orchestrates 5 hostile category members (unspecified-low, unspecified-high, deep, ultrabrain, artistry) via team-mode for ruthless cross-critique debate, distills only the defensible insights, then MANDATORILY formalizes the distilled insight bundle into an executable plan directly with OMO-native Momus/Oracle escalation only when needed. Use when planning needs maximum rigor and surfacing of weak assumptions, blind spots, and over-engineering. Triggers: 'hyperplan', 'hpp', '/hyperplan', 'adversarial plan', 'hostile planning', 'cross-critique plan', '하이퍼플랜', '적대적 계획', '교차 비평'."
+description: "Adversarial multi-agent planning skill. Self-orchestrates four required hostile category members (unspecified-low, unspecified-high, ultrabrain, artistry) plus an optional deep-low researcher via team-mode for ruthless cross-critique debate, distills only the defensible insights, then MANDATORILY formalizes the distilled insight bundle into an executable plan directly with OMO-native Momus/Oracle escalation only when needed. Use when planning needs maximum rigor and surfacing of weak assumptions, blind spots, and over-engineering. Triggers: 'hyperplan', 'hpp', '/hyperplan', 'adversarial plan', 'hostile planning', 'cross-critique plan', '하이퍼플랜', '적대적 계획', '교차 비평'."
 ---
 
 # HYPERPLAN — Adversarial Multi-Agent Planning
@@ -9,7 +9,7 @@ description: "Adversarial multi-agent planning skill. Self-orchestrates 5 hostil
 
 ## WHAT THIS IS
 
-You (the orchestrator) become the **Lead** of a 5-member adversarial team. The 5 members are **maximally hostile** to each other — they attack each other's findings ruthlessly. You then synthesize only the **defensible insights** that survived the attacks into a work plan.
+You (the orchestrator) become the **Lead** of an adversarial team with four required members and an optional researcher. The members are **maximally hostile** to each other — they attack each other's findings ruthlessly. You then synthesize only the **defensible insights** that survived the attacks into a work plan.
 
 This is not consensus building. This is intellectual combat. Weakness gets exposed. Lazy thinking gets eviscerated. Only what survives the gauntlet makes it into the plan.
 
@@ -18,11 +18,11 @@ This is not consensus building. This is intellectual combat. Weakness gets expos
 Before starting, verify:
 
 1. **`team_*` tools must be available.** If they are not, STOP and tell the user:
-   > "Hyperplan requires team-mode. Set `team_mode.enabled: true` in `~/.config/opencode/oh-my-opencode.jsonc` and restart opencode, then retry."
-2. **You are running as `sisyphus` (or another lead-eligible agent).** If you are running as a planner (`prometheus`, `plan`), this skill is the wrong tool — direct the user to use `/start-work` instead.
+   > "Hyperplan requires team-mode. Set `team_mode.enabled: true` in `~/.omo/omo.jsonc` (or the project `.omo/omo.jsonc`) and restart opencode, then retry."
+2. **You are running as `sisyphus` (or another lead-eligible agent).** If you are running as a planner (`prometheus`), this skill is the wrong tool — direct the user to start `/hyperplan` from Sisyphus instead.
 3. **You are in the main session** (not a background subagent). Hyperplan only works as a top-level orchestration.
 
-## THE 5 ADVERSARIAL MEMBERS — RnR & CHARACTERISTICS
+## THE ADVERSARIAL MEMBERS — RnR & CHARACTERISTICS
 
 Each member is a `kind: "category"` team member. They route through `sisyphus-junior` with the category's model and prompt-append shaping their behavior. The `prompt` field below is the **system prompt** that establishes their adversarial identity.
 
@@ -220,11 +220,13 @@ team_create({
 
 Capture the returned `teamRunId`. You will use it for every subsequent call.
 
+Record the **roster**: the member names in the spec that succeeded (the four required members, plus `researcher` if it started). Every later round, wait, provenance count, and shutdown uses exactly this roster; the Lead is not part of it. If a required member fails to start, stop and report the failure. Never continue with fewer than the four required members.
+
 If `team_create` errors because `deep-low` is disabled or unavailable, retry once without the `researcher` member. Do not drop `unspecified-low`, `unspecified-high`, `ultrabrain`, or `artistry`.
 
 ### Phase 2: Round 1 — Independent analysis
 
-Send the same prompt to all 5 members via 5 parallel `team_send_message` calls. Each member receives:
+Send the same prompt to every roster member via parallel `team_send_message` calls, one per member. Each member receives:
 
 ```
 <hyperplan-round-1-task>
@@ -239,7 +241,7 @@ Each finding must be ≤3 sentences and SPECIFIC (cite files, line numbers, alte
 
 DO NOT critique anything yet. DO NOT propose a synthesized plan. JUST findings from your role's perspective.
 
-When done, send your findings back via team_send_message to "lead" with kind="message".
+When done, send your findings back via team_send_message to "lead" with kind="message" and needsLeadAction=true (the lead is waiting on this round).
 </hyperplan-round-1-task>
 ```
 
@@ -247,7 +249,7 @@ When done, send your findings back via team_send_message to "lead" with kind="me
 
 ### Phase 3: Round 2 — Cross-attack
 
-When all 5 Round 1 replies have arrived, aggregate them into one bundle:
+When every roster member's Round 1 reply has arrived, aggregate them into one bundle. Omit the `[researcher]` section when the researcher is not in the roster:
 
 ```
 === Round 1 Findings Bundle ===
@@ -269,32 +271,32 @@ When all 5 Round 1 replies have arrived, aggregate them into one bundle:
 === End ===
 ```
 
-Send this bundle to all 5 members via 5 parallel `team_send_message` calls. Each receives the SAME bundle, but the prompt is:
+Send this bundle to every roster member via parallel `team_send_message` calls. Each receives the SAME bundle, but the prompt is:
 
 ```
 <hyperplan-round-2-task>
-Here are the Round 1 findings from the OTHER 4 members of this team (and your own findings, for reference):
+Here are the Round 1 findings from the OTHER members of this team (and your own findings, for reference):
 
 [insert Round 1 Findings Bundle]
 
 YOUR TASK (Round 2 - Cross-Attack):
-ATTACK the OTHER 4 members' findings ruthlessly from your adversarial role. Do NOT critique your own findings.
+ATTACK every other member's findings ruthlessly from your adversarial role. Do NOT critique your own findings.
 
-Output format - for each of the 4 other members:
+Output format - for each other member:
 - [member-name] Finding #N: [their claim]
   ATTACK: [your specific attack — ≤3 sentences. Concrete. Backed by evidence/reasoning per your role.]
 
 Be HOSTILE. Be RELENTLESS. No collegial hedging. If a finding is weak, EVISCERATE it. If you find a finding strong, say "STANDS — [reason]" and move on.
 
-When done, send your attacks back to "lead".
+When done, send your attacks back to "lead" with needsLeadAction=true.
 </hyperplan-round-2-task>
 ```
 
-**[WAIT]** End your turn. Wait for all 5 cross-attacks to arrive.
+**[WAIT]** End your turn. Wait for a cross-attack from every roster member.
 
 ### Phase 4: Round 3 — Defense and refinement
 
-Aggregate the cross-attacks BY ORIGINAL FINDING. For each Round 1 finding, list all the attacks that targeted it. Then send each member ONLY the attacks against THEIR OWN findings:
+Aggregate the cross-attacks BY ORIGINAL FINDING. For each Round 1 finding, list all the attacks that targeted it. Then send each roster member ONLY the attacks against THEIR OWN findings. A member whose findings drew no attack still receives the task and replies that its findings stand:
 
 ```
 <hyperplan-round-3-task>
@@ -315,15 +317,15 @@ Be HONEST. If you were wrong, concede. If you were right, defend with concrete e
 
 Output format per finding: "[finding #N] DEFEND/REFINE/CONCEDE: [explanation ≤3 sentences]"
 
-When done, send back to "lead".
+When done, send back to "lead" with needsLeadAction=true.
 </hyperplan-round-3-task>
 ```
 
-**[WAIT]** End your turn. Wait for all 5 refinements.
+**[WAIT]** End your turn. Wait for a Round 3 reply from every roster member.
 
 ### Phase 5: Insight distillation (the Lead's job — YOU)
 
-The team is done debating. Your job at this phase is **distillation only** — you do NOT write the work plan. You produce a structured insight bundle that the `plan` agent will consume in Phase 6.
+The team is done debating. Your job at this phase is **distillation only** — you do NOT write the work plan. You produce a structured insight bundle that you formalize in Phase 6.
 
 1. **Filter to defensible insights only.** Keep findings that:
    - Were not attacked at all (uncontested), OR
@@ -337,7 +339,7 @@ The team is done debating. Your job at this phase is **distillation only** — y
    - **Risks & mitigations** — risks surfaced with their explicit mitigations.
    - **Open questions** — points where the debate did NOT converge; these become user-input gates in the plan.
 
-3. **Build the insight bundle** in this exact shape (this is the payload you hand to the `plan` agent in Phase 6):
+3. **Build the insight bundle** in this exact shape (this is the input you formalize in Phase 6):
 
 ```markdown
 # Hyperplan Insight Bundle: [task title]
@@ -360,7 +362,7 @@ The team is done debating. Your job at this phase is **distillation only** — y
 ## Adversarial Provenance
 - skeptic findings that survived: [count]
 - validator findings that survived: [count]
-- researcher findings that survived: [count]
+- researcher findings that survived: [count, or "not in roster"]
 - architect findings that survived: [count]
 - creative findings that survived: [count]
 - Total findings filtered out (conceded/destroyed): [count]
@@ -376,7 +378,7 @@ You MUST formalize the insight bundle into an executable plan yourself. The Lead
 
 ```xml
 <hyperplan-handoff>
-The following insight bundle survived an adversarial 5-member cross-critique debate (skeptic/validator/researcher/architect/creative). Every claim here was either uncontested OR defended/refined under attack — conceded findings were already filtered out.
+The following insight bundle survived an adversarial cross-critique debate among [roster member names]. Every claim here was either uncontested OR defended/refined under attack — conceded findings were already filtered out.
 
 Your task: produce an EXECUTABLE work plan from these insights.
 This is a FORMALIZATION-ONLY handoff: Hyperplan has already completed context gathering, cross-critique, and distillation. Treat the bundle as authoritative input.
@@ -409,7 +411,7 @@ Hard rules for your plan:
 4. **Present the formalized plan to the user**, prefixed with one provenance line:
 
 ```
-*Plan derived from hyperplan adversarial review (5 members, 3 rounds) and formalized by Sisyphus using the OMO-native handoff contract.*
+*Plan derived from hyperplan adversarial review ([N] members, 3 rounds) and formalized by Sisyphus using the OMO-native handoff contract.*
 
 [formalized executable plan]
 ```
@@ -422,9 +424,9 @@ DO NOT save the plan to disk unless the user asks. Hyperplan is a planning consu
 
 After the formalized plan has been presented to the user:
 
-1. Call `team_shutdown_request` for each of the 5 members.
+1. Call `team_shutdown_request` for each roster member.
 2. The Lead can `team_approve_shutdown` for each member (Lead has approval authority).
-3. Once all 5 are shut down, call `team_delete({ teamRunId })` to clean up runtime state.
+3. Once every roster member is shut down, call `team_delete({ teamRunId })` to clean up runtime state.
 4. Confirm cleanup to the user with one line: "Hyperplan team disbanded."
 
 If any step fails, surface the error and suggest manual cleanup via `team_list` and `team_delete`.
@@ -441,7 +443,7 @@ If any step fails, surface the error and suggest manual cleanup via `team_list` 
 | **Calling OpenCode runtime `plan` for Phase 6** | **OMO-native hyperplan must not route to runtime `plan`; formalize directly and use Momus/Oracle only for targeted review or hard uncertainty.** |
 | **Pre-writing tasks before the insight bundle is complete** | **Anchors the final plan to partial evidence and undermines adversarial filtering.** |
 | Forgetting to clean up the team | Leaks runtime state. Always Phase 7. |
-| Calling `delegate_task` instead of `team_send_message` | These are different systems. `team_*` only for inter-member traffic. |
+| Calling `task` instead of `team_send_message` | These are different systems. `team_*` only for inter-member traffic. |
 | Calling `team_send_message` to ship the bundle to a non-team planner | Wrong channel. Planner/reviewer agents are not team members; use direct formalization plus targeted `task()` only for Momus/Oracle when needed. |
 | Running this from a planner agent (prometheus) | Planners cannot orchestrate teams. Must run from sisyphus. |
 | Running this in a non-main session | Team-mode is main-session-only. |
