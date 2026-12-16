@@ -3,6 +3,7 @@ import type { V2PermissionDomain, V2ToolContent, V2ToolExecuteContext, V2ToolInf
 import { normalizeAction } from "./config-bridge/migrate-agent"
 import { isHostDeclinedError, StepEndingPermissionError } from "../shared/step-ending-permission-error"
 import { toJsonRecord } from "./json-record"
+import { originalToolArgSchema } from "../plugin/normalize-tool-arg-schemas"
 
 export type ToolBridgeDeps = {
   readonly directory: string
@@ -83,10 +84,8 @@ function toV1Context(
 type FieldSchema = ToolDefinition["args"][string]
 
 /**
- * The registry attaches a `_zod.toJSONSchema` override to every argument schema so 1.x's host can
- * convert them with its own zod (normalize-tool-arg-schemas.ts). Those overrides re-enter
- * `toJSONSchema` per field, which breaks conversion of the whole object ("seen.ref"), so they are
- * lifted while the object schema is generated and put back afterwards.
+ * Lift any remaining custom field overrides during whole-object conversion. Per-field conversion
+ * can re-enter `toJSONSchema` and break reference resolution ("seen.ref").
  */
 function withoutFieldOverrides<T>(fields: ReadonlyArray<FieldSchema>, run: () => T): T {
   const lifted: Array<readonly [FieldSchema, () => unknown]> = []
@@ -140,12 +139,16 @@ const SUBAGENT_PERMISSION_TOOL = "task"
  */
 export function toV2Tool(name: string, definition: ToolDefinition, deps: ToolBridgeDeps): V2ToolInfo {
   const schema = tool.schema.object(definition.args)
+  // The V1 wrappers detach from their parents. Use the originals to serialize registry metadata.
+  const inputFields = Object.fromEntries(
+    Object.entries(definition.args).map(([name, field]) => [name, originalToolArgSchema(field)]),
+  )
   return {
     name,
     description: definition.description,
     input: toPlainJsonSchema(
-      withoutFieldOverrides(Object.values(definition.args), () =>
-        tool.schema.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+      withoutFieldOverrides(Object.values(inputFields), () =>
+        tool.schema.toJSONSchema(tool.schema.object(inputFields), { io: "input", unrepresentable: "any" }),
       ),
     ),
     options: { codemode: false, ...(name === SUBAGENT_PERMISSION_TOOL ? { permission: "subagent" } : {}) },

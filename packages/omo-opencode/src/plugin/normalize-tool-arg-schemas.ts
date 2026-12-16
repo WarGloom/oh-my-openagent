@@ -3,6 +3,11 @@ import { tool } from "@opencode-ai/plugin"
 import type { ToolDefinition } from "@opencode-ai/plugin"
 
 type ToolArgSchema = ToolDefinition["args"][string]
+const originalToolArgSchemas = new WeakMap<ToolArgSchema, ToolArgSchema>()
+
+export function originalToolArgSchema(schema: ToolArgSchema): ToolArgSchema {
+  return originalToolArgSchemas.get(schema) ?? schema
+}
 
 function stripRootJsonSchemaFields(jsonSchema: Record<string, unknown>): Record<string, unknown> {
   const { $schema: _schema, ...rest } = jsonSchema
@@ -16,6 +21,7 @@ function withJsonSchemaOverride(schema: ToolArgSchema): ToolArgSchema {
   // A clone with an explicit definition has no parent. Serialize the original with its metadata.
   const normalized = tool.schema.clone(schema, schema._zod.def)
   normalized._zod.toJSONSchema = () => stripRootJsonSchemaFields(tool.schema.toJSONSchema(schema))
+  originalToolArgSchemas.set(normalized, schema)
   return normalized
 }
 
