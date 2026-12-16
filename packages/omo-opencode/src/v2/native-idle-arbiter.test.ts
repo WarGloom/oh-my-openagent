@@ -1,17 +1,24 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
-import { NativeIdleArbiter, type NativeIdleEvent } from "./native-idle-arbiter"
-import { bindNativeIdleArbiter } from "./native-idle-arbiter"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { bindNativeIdleArbiter, NativeIdleArbiter, type NativeIdleEvent } from "./native-idle-arbiter"
 import { createFakePluginContext } from "./fake-plugin-context"
 import { createPluginInput } from "./create-plugin-input"
 import { createSessionTracker } from "./session-tracker"
 import { _resetForTesting, registerAgentName } from "../features/claude-code-session-state"
 import { injectBoulderContinuation } from "../hooks/atlas/boulder-continuation-injector"
+import { BackgroundManager } from "../features/background-agent"
+import { setContinuationMarkerSource } from "../features/run-continuation-state"
+import { createContinuationHooks } from "../plugin/hooks/create-continuation-hooks"
+import { OhMyOpenCodeConfigSchema } from "../config"
 
-function fixture() {
+function fixture(directory?: string) {
   let recovery = false
   let pending = false
   const restore = Promise.withResolvers<void>()
   const fake = createFakePluginContext({
+    directory,
     sessionMessages: [
       {
         id: "msg_assistant",
@@ -98,16 +105,67 @@ describe("native idle continuation admission", () => {
     }
   })
 
-  it("submits through the settled succeeded boundary only after restoration settles", async () => {
+  for (const { pauseDuring, enabled, admitted } of [
+    { pauseDuring: "none", enabled: true, admitted: true },
+    { pauseDuring: "restore", enabled: true, admitted: false },
+    { pauseDuring: "history", enabled: true, admitted: false },
+    { pauseDuring: "restore", enabled: false, admitted: true },
+  ] as const) {
+    it(`admits=${admitted} with guard enabled=${enabled} and pause during ${pauseDuring}`, async () => {
+      const directory = mkdtempSync(join(tmpdir(), "omo-idle-pause-"))
+      const f = fixture(directory)
+      const ctx = createPluginInput(f.fake.context, { tracker: createSessionTracker(), warn: () => {} })
+      const backgroundManager = new BackgroundManager({ pluginContext: ctx })
+      try {
+        bindNativeIdleArbiter(ctx, f.arbiter)
+        createContinuationHooks({
+          ctx,
+          backgroundManager,
+          pluginConfig: OhMyOpenCodeConfigSchema.parse({}),
+          isHookEnabled: (name) => enabled && name === "stop-continuation-guard",
+          safeHookEnabled: true,
+        })
+        await f.arbiter.start()
+        await f.idle()
+        const historyStarted = Promise.withResolvers<undefined>()
+        const historyReleased = Promise.withResolvers<undefined>()
+        const read = f.fake.context.session.context
+        const history = spyOn(f.fake.context.session, "context").mockImplementation(async (input) => {
+          historyStarted.resolve(undefined)
+          if (pauseDuring === "history") await historyReleased.promise
+          return read(input)
+        })
+        try {
+          const continuation = f.arbiter.admit("parent", "continue", "todo")
+          expect(f.rows).toEqual([])
+          if (pauseDuring === "history") {
+            f.restore()
+            await historyStarted.promise
+          }
+          if (pauseDuring !== "none") setContinuationMarkerSource(directory, "parent", "stop", "paused")
+          f.restore()
+          historyReleased.resolve(undefined)
+
+          const result = await continuation
+          expect(result.status).toBe(admitted ? "dispatched" : pauseDuring === "history" ? "cancelled" : "active")
+          expect(f.rows).toEqual(admitted ? ["continue"] : [])
+        } finally {
+          history.mockRestore()
+        }
+      } finally {
+        await f.arbiter.dispose()
+        await backgroundManager.shutdown()
+        rmSync(directory, { recursive: true, force: true })
+      }
+    })
+  }
+
+  it("does not adopt settled history without this instance's native idle hook", async () => {
     const f = fixture()
-    await f.arbiter.start()
     await f.idle()
-    const continuation = f.arbiter.admit("parent", "continue", "todo")
-    expect(f.rows).toEqual([])
     f.restore()
-    expect((await continuation).status).toBe("dispatched")
-    expect(f.rows).toEqual(["continue"])
-    await f.arbiter.dispose()
+    expect((await f.arbiter.admit("parent", "continue", "todo")).status).toBe("active")
+    expect(f.rows).toEqual([])
   })
 
   it("keeps a late durable input rejection from becoming a continuation", async () => {

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import type { PluginInput } from "@opencode-ai/plugin"
+import { log } from "../shared/logger"
 import type { InternalPromptDispatchResult } from "../shared/prompt-async-gate"
 import type { V2IdleHookEvent, V2PluginContext, V2Registration } from "./context-types"
 
@@ -29,11 +30,20 @@ export type NativeIdleArbiterDeps = {
 
 type IdleListener = (event: V2IdleHookEvent) => Promise<void> | void
 
+type IdleRejection =
+  | "boundary-unavailable"
+  | "continuation-blocked"
+  | "waking-job"
+  | "recovery-pending"
+  | "work-pending"
+  | "boundary-superseded"
+
 /** Uses the synchronous boundary in its hook and semantic succeeded-idle admission after settlement. */
 export class NativeIdleArbiter {
   private readonly listeners = new Set<IdleListener>()
   private readonly boundaries = new Map<string, Boundary>()
   private registration?: V2Registration
+  private isContinuationStopped?: (sessionID: string) => boolean
 
   constructor(
     private readonly context: Pick<V2PluginContext, "session" | "experimental">,
@@ -68,51 +78,58 @@ export class NativeIdleArbiter {
     return { dispose: async () => void this.listeners.delete(listener) }
   }
 
+  setContinuationGuard(isStopped: ((sessionID: string) => boolean) | undefined): void {
+    this.isContinuationStopped = isStopped
+  }
+
   async admit(sessionID: string, text: string, source: string): Promise<InternalPromptDispatchResult> {
     const boundary = this.boundaries.get(sessionID)
-    if (
-      !boundary ||
-      boundary.waking ||
-      this.deps.isNativeRecoveryPending(sessionID) ||
-      this.deps.hasPendingWork(sessionID)
-    )
-      return { status: "active" }
+    if (!boundary) return this.reject(sessionID, "boundary-unavailable", "active")
+    const blocked = this.blockedBy(sessionID, boundary)
+    if (blocked) return this.reject(sessionID, blocked, "active")
     await this.deps.settleCompactionRestore(sessionID)
-    if (
-      this.boundaries.get(sessionID) !== boundary ||
-      this.deps.isNativeRecoveryPending(sessionID) ||
-      this.deps.hasPendingWork(sessionID)
-    )
-      return { status: "active" }
+    const blockedAfterRestore = this.blockedBy(sessionID, boundary)
+    if (blockedAfterRestore) return this.reject(sessionID, blockedAfterRestore, "active")
     try {
       const id = `msg_${createHash("sha256").update(`${boundary.id}:${source}`).digest("hex").slice(0, 26)}`
       const request = { id, text, description: source }
-      const outcome = boundary.active
-        ? await boundary.event.admit(request)
-        : await this.admitSettled(sessionID, boundary, request)
+      if (!boundary.active && !boundary.settledID) {
+        const history = await this.context.session.context({ sessionID })
+        const blockedAfterRead = this.blockedBy(sessionID, boundary)
+        if (blockedAfterRead) return this.reject(sessionID, blockedAfterRead, "cancelled")
+        const anchor = history.findIndex((message) => message.id === boundary.anchorID)
+        const settled = anchor < 0 ? undefined : history[anchor + 1]
+        if (settled?.type !== "idle" || settled.outcome !== "succeeded" || history.at(-1)?.id !== settled.id)
+          return this.reject(sessionID, "settled-boundary-stale", "cancelled")
+        boundary.settledID = settled.id
+      }
       // The host checks pending resume:false input, interruption and work admission atomically.
-      return outcome === "stale" ? { status: "cancelled" } : { status: "dispatched", response: outcome }
+      const outcome = boundary.settledID
+        ? await this.context.experimental.session.continueAfterIdle({ sessionID, boundaryID: boundary.settledID, ...request })
+        : await boundary.event.admit(request)
+      return outcome === "stale"
+        ? this.reject(sessionID, "host-boundary-stale", "cancelled")
+        : { status: "dispatched", response: outcome }
     } catch (error) {
       return { status: "failed", error, dispatchAttempted: true }
     }
   }
 
-  private async admitSettled(sessionID: string, boundary: Boundary, input: Parameters<NativeIdleEvent["admit"]>[0]) {
-    if (!boundary.settledID) {
-      const history = await this.context.session.context({ sessionID })
-      const anchor = history.findIndex((message) => message.id === boundary.anchorID)
-      const settled = anchor < 0 ? undefined : history[anchor + 1]
-      if (settled?.type !== "idle" || settled.outcome !== "succeeded" || history.at(-1)?.id !== settled.id)
-        return "stale"
-      boundary.settledID = settled.id
-    }
-    if (
-      this.boundaries.get(sessionID) !== boundary ||
-      this.deps.isNativeRecoveryPending(sessionID) ||
-      this.deps.hasPendingWork(sessionID)
-    )
-      return "stale"
-    return this.context.experimental.session.continueAfterIdle({ sessionID, boundaryID: boundary.settledID, ...input })
+  private blockedBy(sessionID: string, boundary: Boundary): Exclude<IdleRejection, "boundary-unavailable"> | undefined {
+    if (this.boundaries.get(sessionID) !== boundary) return "boundary-superseded"
+    if (this.isContinuationStopped?.(sessionID)) return "continuation-blocked"
+    if (boundary.waking) return "waking-job"
+    if (this.deps.isNativeRecoveryPending(sessionID)) return "recovery-pending"
+    if (this.deps.hasPendingWork(sessionID)) return "work-pending"
+  }
+
+  private reject(
+    sessionID: string,
+    reason: IdleRejection | "settled-boundary-stale" | "host-boundary-stale",
+    status: "active" | "cancelled",
+  ): { readonly status: "active" | "cancelled" } {
+    log("[v2] Native idle admission declined", { sessionID, reason })
+    return { status }
   }
 
   forget(sessionID: string): void {

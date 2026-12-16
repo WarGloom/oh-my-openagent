@@ -11,6 +11,7 @@ import {
   createAtlasHook,
 } from "../../hooks"
 import { safeCreateHook } from "../../shared/safe-create-hook"
+import { getNativeIdleArbiter } from "../../v2/native-idle-arbiter"
 import { createUnstableAgentBabysitter } from "../unstable-agent-babysitter"
 
 export type ContinuationHooks = {
@@ -42,6 +43,7 @@ export function createContinuationHooks(args: {
         }),
       )
     : null
+  getNativeIdleArbiter(ctx)?.setContinuationGuard(stopContinuationGuard?.isStopped)
 
   const compactionContextInjector = isHookEnabled("compaction-context-injector")
     ? safeHook("compaction-context-injector", () => createCompactionContextInjector({ ctx, backgroundManager }))
