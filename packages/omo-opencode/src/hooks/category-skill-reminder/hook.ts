@@ -11,7 +11,7 @@ const TARGET_AGENTS = new Set(["sisyphus", "sisyphus-junior", "atlas"])
 
 const DELEGATABLE_WORK_TOOLS = new Set(["edit", "write", "bash", "read", "grep", "glob"])
 
-const DELEGATION_TOOLS = new Set(["task", "call_omo_agent"])
+const DELEGATION_TOOLS = new Set(["task", "call_omo_agent", "subagent"])
 
 interface ToolExecuteInput {
   tool: string

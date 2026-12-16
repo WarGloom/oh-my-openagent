@@ -157,12 +157,10 @@ describe("category-skill-reminder hook", () => {
     expect(findReminderParts(messages)).toHaveLength(1)
   })
 
-  test.each([
-    { delegationTool: "task", order: "before", tools: ["task", "edit", "edit", "edit"] },
-    { delegationTool: "task", order: "after", tools: ["edit", "edit", "edit", "task"] },
-    { delegationTool: "call_omo_agent", order: "before", tools: ["call_omo_agent", "edit", "edit", "edit"] },
-    { delegationTool: "call_omo_agent", order: "after", tools: ["edit", "edit", "edit", "call_omo_agent"] },
-  ])(
+  test.each(["task", "call_omo_agent", "subagent"].flatMap((delegationTool) => [
+    { delegationTool, order: "before", tools: [delegationTool, "edit", "edit", "edit"] },
+    { delegationTool, order: "after", tools: ["edit", "edit", "edit", delegationTool] },
+  ]))(
     "#given $delegationTool finishes $order the threshold #when messages transform runs #then no reminder is injected",
     async ({ tools }) => {
       const hook = createHook()
@@ -342,7 +340,7 @@ describe("category-skill-reminder hook", () => {
         { name: "frontend", description: "Frontend UI/UX work", location: "plugin" },
         { name: "git-master", description: "Git operations", location: "plugin" },
       ] satisfies AvailableSkill[],
-      expected: ["**Built-in**:", "frontend", 'load_skills=["frontend"'],
+      expected: ["**Built-in**:", "frontend"],
     },
     {
       name: "user skills",
@@ -350,12 +348,12 @@ describe("category-skill-reminder hook", () => {
         { name: "frontend", description: "Frontend UI/UX work", location: "plugin" },
         { name: "react-19", description: "React expertise", location: "user" },
       ] satisfies AvailableSkill[],
-      expected: ["**⚡ YOUR SKILLS (PRIORITY)**", "react-19", 'load_skills=["react-19"'],
+      expected: ["**⚡ YOUR SKILLS (PRIORITY)**", "react-19"],
     },
     {
       name: "no skills",
       skills: [] satisfies AvailableSkill[],
-      expected: ["load_skills=[]"],
+      expected: [],
     },
   ])("#given $name #when the reminder fires #then it formats the available skills", async ({ skills, expected }) => {
     const hook = createHook(skills)
