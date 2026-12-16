@@ -19,21 +19,19 @@ Generate hierarchical AGENTS.md files. Root + complexity-scored subdirectories.
 ## Workflow (High-Level)
 
 1. **Discovery + Analysis** (concurrent)
-   - Fire background explore agents immediately
+   - Identify independent questions that merit parallel exploration
    - Main session: bash structure + LSP/ast-grep code map + read existing AGENTS.md
 2. **Score & Decide** - Determine AGENTS.md locations from merged findings
 3. **Generate** - Root first, then subdirs in parallel
 4. **Review** - Deduplicate, trim, validate
 
 <critical>
-**TodoWrite ALL phases. Mark in_progress → completed in real-time.**
+**Track ALL phases with the session's task tracker (`task_create`/`task_update` when exposed, otherwise the todo tool). Mark in_progress → completed in real-time:**
 ```
-TodoWrite([
-  { id: "discovery", content: "Fire explore agents + LSP/ast-grep map + read existing", status: "pending", priority: "high" },
-  { id: "scoring", content: "Score directories, determine locations", status: "pending", priority: "high" },
-  { id: "generate", content: "Generate AGENTS.md files (root + subdirs)", status: "pending", priority: "high" },
-  { id: "review", content: "Deduplicate, validate, trim", status: "pending", priority: "medium" }
-])
+- discovery: Explore independent questions + LSP/ast-grep map + read existing
+- scoring: Score directories, determine locations
+- generate: Generate AGENTS.md files (root + subdirs)
+- review: Deduplicate, validate, trim
 ```
 </critical>
 
@@ -43,53 +41,21 @@ TodoWrite([
 
 **Mark "discovery" as in_progress.**
 
-### Fire Background Explore Agents IMMEDIATELY
+### Divide Discovery by Independent Questions
 
-Don't wait-these run async while main session works. **Ground every agent in real symbol data**: any task touching structure, entry points, dependencies, or hotspots MUST query `lsp_symbols`/`lsp_find_references` and the ast-grep skill (`sg`) when present, and ground its claims in that data instead of guessing from conventions. Richer real context per agent = a more accurate project map.
+Cover these questions: real project structure and entry points, project-specific conventions and prohibitions (`DO NOT`, `NEVER`, `ALWAYS`, `DEPRECATED`), build and CI rules, and test patterns. **Ground every claim in real symbol data**: any question about structure, entry points, dependencies, or hotspots MUST use `lsp_symbols`/`lsp_find_references` and the ast-grep skill (`sg`) when present, instead of guessing from conventions.
+
+Delegate a substantial independent area to a background explorer when its separate context is useful, for example:
 
 ```
-// Fire all at once, collect results later
-task(subagent_type="explore", load_skills=[], description="Explore project structure", run_in_background=true, prompt="Project structure: map real layout via glob + lsp_symbols scope=workspace → REPORT deviations from standard patterns")
-task(subagent_type="explore", load_skills=[], description="Find entry points", run_in_background=true, prompt="Entry points: FIND main files, trace reach via lsp_symbols + lsp_find_references → REPORT non-standard organization")
-task(subagent_type="explore", load_skills=[], description="Find conventions", run_in_background=true, prompt="Conventions: FIND config files (.eslintrc, pyproject.toml, .editorconfig) → REPORT project-specific rules")
-task(subagent_type="explore", load_skills=[], description="Find anti-patterns", run_in_background=true, prompt="Anti-patterns: FIND 'DO NOT', 'NEVER', 'ALWAYS', 'DEPRECATED' comments → LIST forbidden patterns")
-task(subagent_type="explore", load_skills=[], description="Explore build/CI", run_in_background=true, prompt="Build/CI: FIND .github/workflows, Makefile → REPORT non-standard patterns")
-task(subagent_type="explore", load_skills=[], description="Find test patterns", run_in_background=true, prompt="Test patterns: FIND test configs/structure; lsp_find_references on core modules to see what is covered → REPORT unique conventions")
+task(subagent_type="explore", load_skills=[], description="Find entry points", run_in_background=true, prompt="Entry points: FIND main files, trace reach via lsp_symbols + lsp_find_references → REPORT non-standard organization with paths and symbols")
 ```
 
-<dynamic-agents>
-**DYNAMIC AGENT SPAWNING**: After bash analysis, spawn ADDITIONAL explore agents based on project scale:
-
-| Factor | Threshold | Additional Agents |
-|--------|-----------|-------------------|
-| **Total files** | >100 | +1 per 100 files |
-| **Total lines** | >10k | +1 per 10k lines |
-| **Directory depth** | ≥4 | +2 for deep exploration |
-| **Large files (>500 lines)** | >10 files | +1 for complexity hotspots |
-| **Monorepo** | detected | +1 per package/workspace |
-| **Multiple languages** | >1 | +1 per language |
-
-```bash
-# Measure project scale first
-total_files=$(find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | wc -l)
-total_lines=$(find . -type f \\( -name "*.ts" -o -name "*.py" -o -name "*.go" \\) -not -path '*/node_modules/*' -exec wc -l {} + 2>/dev/null | tail -1 | awk '{print $1}')
-large_files=$(find . -type f \\( -name "*.ts" -o -name "*.py" \\) -not -path '*/node_modules/*' -exec wc -l {} + 2>/dev/null | awk '$1 > 500 {count++} END {print count+0}')
-max_depth=$(find . -type d -not -path '*/node_modules/*' -not -path '*/.git/*' | awk -F/ '{print NF}' | sort -rn | head -1)
-```
-
-Example spawning:
-```
-// 500 files, 50k lines, depth 6, 15 large files → spawn 5+5+2+1 = 13 additional agents
-task(subagent_type="explore", load_skills=[], description="Analyze large files", run_in_background=true, prompt="Large file analysis: FIND files >500 lines, REPORT complexity hotspots")
-task(subagent_type="explore", load_skills=[], description="Explore deep modules", run_in_background=true, prompt="Deep modules at depth 4+: FIND hidden patterns, internal conventions")
-task(subagent_type="explore", load_skills=[], description="Find shared utilities", run_in_background=true, prompt="Cross-cutting concerns: FIND shared utilities across directories")
-// ... more based on calculation
-```
-</dynamic-agents>
+Give each explorer one distinct question and ask for paths, symbols, and supporting evidence. Size, depth, package count, and language count tell you which areas to inspect (a large monorepo has more independent packages to cover). They are not a worker quota: add an explorer only for an unanswered, independent question, and respect the configured concurrency and cost limits.
 
 ### Main Session: Concurrent Analysis
 
-**While background agents run**, main session does:
+Use the checks below for evidence that no explorer covers.
 
 #### 1. Bash Structural Analysis
 ```bash
@@ -118,7 +84,7 @@ If `--create-new`: Read all existing first (preserve context) → then delete al
 
 #### 3. Code Map - drive LSP AND ast-grep (do NOT skip)
 
-Highest-signal source for the CODE MAP and the Symbol/Export/Reference scoring rows. Complementary, not alternatives - run BOTH when present, alongside the explore agents.
+Highest-signal source for the CODE MAP and the Symbol/Export/Reference scoring rows. Complementary, not alternatives - run BOTH when present, alongside any explorers.
 
 **LSP** - check `lsp_status`; model-facing names are `lsp_status`/`lsp_symbols`/`lsp_find_references`/`lsp_goto_definition` (some harnesses drop the `lsp_` prefix):
 - `lsp_symbols` scope="document" on each entry point -> file outline.
@@ -128,14 +94,11 @@ Highest-signal source for the CODE MAP and the Symbol/Export/Reference scoring r
 **ast-grep** - load the ast-grep skill; a first-class peer to LSP, NOT a last resort:
 - `sg --pattern 'export $$$' --lang <lang>` -> export inventory; `sg --pattern 'import $$$ from "$MOD"'` -> dependency edges between modules for the scoring matrix.
 
-Only if LSP is unavailable: explore agents + ast-grep alone, and mark reference centrality unmeasured in the CODE MAP.
+Only if LSP is unavailable: use ast-grep and explorer evidence alone, and mark reference centrality unmeasured in the CODE MAP.
 
 ### Collect Background Results
 
-```
-// After main session analysis done, collect all task results
-for each background task ID (`bg_...`): background_output(task_id="bg_...")
-```
+Inspect every delivered explorer result or error after the main session analysis. Use `background_output(task_id="bg_...")` only for missing or truncated output, history, or diagnostics.
 
 **Merge: bash + LSP/ast-grep + existing + explore findings. Mark "discovery" as completed.**
 
@@ -295,8 +258,7 @@ Hierarchy:
 
 ## Anti-Patterns
 
-- **Static agent count**: MUST vary agents based on project size/depth
-- **Sequential execution**: MUST parallel (explore + LSP + ast-grep concurrent)
+- **Uncalibrated delegation**: Parallelize independent questions (explorers + LSP + ast-grep concurrently). Never set a fixed agent count per file, line, directory, or language, and never run duplicate searches.
 - **Ignoring existing**: ALWAYS read existing first, even with --create-new
 - **Over-documenting**: Not every dir needs AGENTS.md
 - **Redundancy**: Child never repeats parent
