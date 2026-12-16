@@ -103,25 +103,13 @@ export function createDelegateTaskPresentation(options: DelegateTaskPresentation
     .join("\n")
 
   const description = `Spawn agent task with category-based or direct agent selection.
-${showTierRouting ? `CATEGORY ROUTING: ${routing.mode === "active" ? "auto is the default; Jev selects the category" : `auto dispatches the configured default ${JSON.stringify(routing.default)}; Jev observes`}. Omit category and subagent_type, or use task(category="auto"). Explicit categories dispatch without category classification.` : ""}
+${showTierRouting ? `CATEGORY ROUTING FOR NEW TASKS: ${routing.mode === "active" ? "auto is the default; Jev selects the category" : `auto dispatches the configured default ${JSON.stringify(routing.default)}; Jev observes`}. Omit category and subagent_type, or set category="auto". Explicit categories dispatch without category classification.` : ""}
 
-  ${showTierRouting ? "Default selection: auto. Explicit categories and direct agents remain available." : "You MUST provide EITHER category OR subagent_type. Category routing is unavailable."}
-
-  **CORRECT - Using category:**
-  \`\`\`
-  task(category="quick", description="Fix type error", prompt="...")
-  \`\`\`
-
-  **CORRECT - Using subagent_type with parallel exploration:**
-  \`\`\`
-  task(subagent_type="explore", description="Find patterns", prompt="...", run_in_background=true)
-  \`\`\`
-
-  ${showTierRouting ? "OPTIONAL: Select a category or direct agent:" : "REQUIRED: Provide ONE of:"}
+  ${showTierRouting ? "New tasks: automatic selection is the default. To select explicitly, choose one:" : "New tasks: automatic selection is unavailable. Provide exactly one:"}
   - category: For task delegation (uses Sisyphus-Junior with category-optimized model)
   - subagent_type: For direct agent invocation (explore, librarian, oracle, etc.)
 
-  **DO NOT provide both.** If category is provided, subagent_type is ignored.
+  **DO NOT provide both.** A category selects its own executor. Combining it with a different named agent fails before launch.
 
   - load_skills: Optional. Omit for best-effort skill suggestions when Jev routing is active; otherwise no skills are inferred. Pass [] for no skills, or explicit names to preserve your selection. Follow mandatory skill workflows.
   - category: Use predefined category → Spawns Sisyphus-Junior with category config
@@ -129,13 +117,10 @@ ${showTierRouting ? `CATEGORY ROUTING: ${routing.mode === "active" ? "auto is th
   ${categoryList}
   - subagent_type: Use specific agent directly (explore, librarian, oracle, metis, momus)
   - run_in_background: true is the standard spawn: returns a background task ID like \`bg_...\` at once and the completion notification delivers the result. false blocks this response until the child finishes (a 30-minute inactivity window, reset by OpenCode busy/retry/running status, not a total wall-clock limit); use it only for a short child whose result gates your very next call. Omitted counts as false.
-  - task_id: Continuation session id (\`ses_...\`) from task metadata. Continues the same subagent session with FULL CONTEXT PRESERVED; not the background task id (\`bg_...\`).
+  - task_id: Continuation session id (\`ses_...\`) from task metadata. Continue the same child with a required prompt. Omit category and subagent_type. Do not use a background task ID (\`bg_...\`).
   - command: The command that triggered this task (optional, for slash command tracking).
 
-  **WHEN TO USE task_id:**
-  - Task failed/incomplete → \`task(task_id="ses_...", prompt="fix: [specific issue]")\`
-  - Need follow-up on previous result → \`task(task_id="ses_...", prompt="Also: [question]")\`
-  - Multi-turn conversation with same agent → always \`task(task_id="ses_...")\` instead of new task
+  Continue a child with \`task(task_id="ses_...", prompt="Address the remaining verification failure.")\`.
 
   Prompts MUST be in English.
 

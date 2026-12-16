@@ -65,7 +65,11 @@ export function buildDelegateTaskArgsSchema(
       .describe(
         "true is the standard spawn: returns a background task ID `bg_...` at once; inspect the result/error delivered in the native completion notification. background_output is optional for missing/truncated output or transcript/diagnostic detail. false blocks this response until the child finishes; use it only for a short child whose result gates your very next call. Omitted counts as false.",
       ),
-    replaces_session_id: tool.schema.string().regex(/^ses_[a-zA-Z0-9_-]+$/).optional().describe("Use when a new worker takes over the same work from an earlier child; this does not stop the earlier child."),
+    replaces_session_id: tool.schema
+      .string()
+      .regex(/^ses_[a-zA-Z0-9_-]+$/)
+      .optional()
+      .describe("Use for a new V2 child that replaces an earlier child of this session. This is not a continuation and does not stop the earlier child."),
     completion_group: tool.schema
       .string()
       .min(1)
@@ -73,26 +77,26 @@ export function buildDelegateTaskArgsSchema(
       .regex(/^[\p{L}\p{N}_.:-]+$/u)
       .optional()
       .describe(
-        "Use the same name for several background reviewers or checks whose results are judged together. Ready reports arrive in dispatch order within one delivery; a failure wakes the parent immediately.",
+        "Requires OpenCode V2 and run_in_background=true. Use the same name for results judged together. Ready reports arrive in dispatch order within one delivery; a failure wakes the parent immediately.",
       ),
     category: tool.schema
       .string()
       .optional()
       .describe(
-        "Default: auto when Jev routing is enabled; omission selects auto unless subagent_type or task_id is supplied. Explicit categories dispatch without category classification. With Jev mode off, category or subagent_type is required.",
+        "Default: auto when Jev routing is enabled; omission selects auto unless subagent_type or task_id is supplied. Explicit categories dispatch without category classification. With routing off, a new task requires category or subagent_type. A continuation needs task_id and prompt, not a new selector.",
       ),
     model_routing: tool.schema
       .boolean()
       .optional()
       .describe(
-        "Set false to bypass optional Jev routing for category auto or an agent ladder; omitted uses the configured mode. Does not affect team members, explicit categories or real named agents.",
+        "Set false to bypass optional selection for auto or an agent ladder, optional model selection for an eligible named agent, and automatic skill suggestions. Omit to use configured routing. Naming an agent selects the role, not an exact model. This flag does not change explicit category selection or team member routing.",
       ),
     subagent_type: buildSubagentTypeSchema(availableSubagentNames, aliases),
     required_model: tool.schema
       .string()
       .optional()
       .describe(
-        "Exact provider/model requirement for V2 native delegation. Setting it disables the agent's or category's fallback chain, so quota or provider failures end the task if same-model retries do not recover it. Set it only when the user names an exact model. Category auto considers only matching configured executors. No match rejects before launch. Existing task metadata constrains bypass, observation, fallback and retained continuation; unavailable trusted records refuse continuation. Do not infer requirements from prompt prose.",
+        "Exact provider/model requirement for V2 native delegation, without a variant. Setting it disables fallback to other models. Set it only when the user names an exact model. Category auto considers only matching configured executors. No match rejects before launch. Existing task metadata constrains bypass, observation, fallback and retained continuation; a mismatch or unavailable trusted records refuse continuation. Do not infer requirements from prompt prose.",
       ),
     reasoning: tool.schema
       .string()
