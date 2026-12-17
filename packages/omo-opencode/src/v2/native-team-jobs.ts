@@ -2,11 +2,16 @@ import type { V2MailboxAdmission } from "@oh-my-opencode/team-core/team-mailbox/
 import type { BackgroundManager } from "../features/background-agent/manager"
 import type { V2PluginContext } from "./context-types"
 import { nativeSubagentAdmissionID } from "./native-subagent-jobs"
+import type { NativeSubagentReceipt } from "./native-subagent-types"
 
 const managers = new Map<string, { readonly context: V2PluginContext; readonly manager: BackgroundManager }>()
 
 function locationKey(projectID: string, directory: string): string {
   return JSON.stringify([projectID, directory])
+}
+
+function mailboxStarted(receipt: NativeSubagentReceipt | undefined): boolean {
+  return receipt?.status === "running" || receipt?.status === "completed"
 }
 
 export function bindNativeTeamJobs(context: V2PluginContext, manager: BackgroundManager): void {
@@ -22,6 +27,7 @@ export async function admitNativeTeamMessage(
   context: V2PluginContext,
   message: V2MailboxAdmission,
   identity: { readonly teamRunId: string; readonly memberName: string },
+  onOwnershipConflict?: () => void,
 ): Promise<void | false> {
   const child = await context.session.get({ sessionID: message.sessionID })
   if (!child.parentID) {
@@ -37,13 +43,15 @@ export async function admitNativeTeamMessage(
     throw new Error("Native team member has no matching task owner")
   if (!task.nativeProvisioningAdmissionID)
     throw new Error("Native team member has no authenticated provisioning admission")
+  const readReceipt = (invocationID: string) => owner.context.experimental.subagent.get({
+    admissionID: nativeSubagentAdmissionID(task.id, invocationID),
+  })
   let invocationID = message.id
   for (let attempt = 1; ; attempt += 1) {
-    const receipt = await owner.context.experimental.subagent.get({
-      admissionID: nativeSubagentAdmissionID(task.id, invocationID),
-    })
-    if (receipt?.status === "running" || receipt?.status === "completed") return
+    const receipt = await readReceipt(invocationID)
+    if (mailboxStarted(receipt)) return
     if (receipt?.status !== "error" && receipt?.status !== "cancelled") break
+    if (!owner.manager.canResumeNativeTeamMailbox(message.sessionID)) return false
     // A terminal failed admission cannot be started again. The prompt ID still deduplicates a replay.
     invocationID = message.id + ":retry:" + attempt
   }
@@ -65,6 +73,6 @@ export async function admitNativeTeamMessage(
     },
     nativeCompletion: "none",
     nativeMode: "background",
-  })
-  if (!admitted) return false
+  }, onOwnershipConflict)
+  if (!admitted || !mailboxStarted(await readReceipt(invocationID))) return false
 }

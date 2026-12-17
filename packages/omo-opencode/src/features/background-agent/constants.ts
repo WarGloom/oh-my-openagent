@@ -39,6 +39,7 @@ export interface QueueItem {
   rawConcurrencyKey?: string
   task: BackgroundTask
   input: LaunchInput
+  readonly onNativeOwnershipConflict?: () => void
 }
 
 export interface SubagentSessionCreatedEvent {

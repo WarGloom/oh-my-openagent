@@ -1057,8 +1057,10 @@ export class BackgroundManager {
             continue
           }
           const launchDenial = diagnoseLaunchDenial(error)
-          const errorMessage =
-            diagnoseNativeAdmissionConflict(error) ?? (error instanceof Error ? error.message : String(error))
+          const ownershipConflict = diagnoseNativeAdmissionConflict(error)
+          const deferMailbox = ownershipConflict ? item.onNativeOwnershipConflict : undefined
+          deferMailbox?.()
+          const errorMessage = ownershipConflict ?? (error instanceof Error ? error.message : String(error))
           if (launchDenial) {
             item.task.launchDenial =
               error instanceof PreModelSkillAcceptanceError
@@ -1091,8 +1093,22 @@ export class BackgroundManager {
           // Abort the orphaned session if one was created before the error
           if (item.task.sessionId) {
             clearDelegatedChildSessionBootstrap(item.task.sessionId)
-            if (this.nativeJobs && item.task.nativeAdmissionID) await this.nativeJobs.cancel(item.task)
-            else await this.abortSessionWithLogging(item.task.sessionId, "startTask error cleanup")
+            if (this.nativeJobs && item.task.nativeAdmissionID) {
+              if (deferMailbox) {
+                this.resumesAwaitingAdmission.add(item.task.id)
+                try {
+                  await this.nativeJobs.cancel(item.task)
+                  await this.nativeLifecycle?.save(item.task)
+                } finally {
+                  this.resumesAwaitingAdmission.delete(item.task.id)
+                  if (item.task.rootSessionId) this.unregisterRootDescendant(item.task.rootSessionId)
+                  this.cleanupPendingByParent(item.task)
+                  this.updateBackgroundTaskMarker(item.task.parentSessionId)
+                }
+                continue
+              }
+              await this.nativeJobs.cancel(item.task)
+            } else await this.abortSessionWithLogging(item.task.sessionId, "startTask error cleanup")
           }
 
           // Update continuation marker for CLI run mode
@@ -2177,20 +2193,28 @@ export class BackgroundManager {
     this.nativeStartWaiters.delete(task.id)
   }
 
-  async tryResumeNativeTeamMailbox(input: ResumeInput): Promise<boolean> {
-    const task = this.findBySession(input.sessionId)
-    if (
-      !task || this.shutdownTriggered || this.nativeRestoring || task.status === "pending" ||
-      this.resumesAwaitingAdmission.has(task.id) || this.activeSyncClaims.has(task.id) ||
-      this.nativeSteers.has(task.id) ||
-      (task.status === "running" && (!task.nativeRun || task.nativeCompletion === "parent"))
-    ) return false
+  async tryResumeNativeTeamMailbox(input: ResumeInput, onOwnershipConflict?: () => void): Promise<boolean> {
+    if (!this.canResumeNativeTeamMailbox(input.sessionId)) return false
 
-    const resumed = await this.resume(input)
-    return resumed.nativePromptID === input.nativePromptID && resumed.nativeRun !== undefined
+    try {
+      const resumed = await this.resume(input, onOwnershipConflict)
+      // Preparation may return a run reference; only observation follows a successful start.
+      return resumed.nativePromptID === input.nativePromptID && this.nativeSettlements.has(resumed.id)
+    } catch (error) {
+      if (!onOwnershipConflict || !diagnoseNativeAdmissionConflict(error)) throw error
+      onOwnershipConflict()
+      return false
+    }
   }
 
-  async resume(input: ResumeInput): Promise<BackgroundTask> {
+  canResumeNativeTeamMailbox(sessionId: string): boolean {
+    const task = this.findBySession(sessionId)
+    return !!task && !this.shutdownTriggered && !this.nativeRestoring && task.status !== "pending" &&
+      !this.resumesAwaitingAdmission.has(task.id) && !this.activeSyncClaims.has(task.id) &&
+      !this.nativeSteers.has(task.id) && !(task.status === "running" && (!task.nativeRun || task.nativeCompletion === "parent"))
+  }
+
+  async resume(input: ResumeInput, onNativeOwnershipConflict?: () => void): Promise<BackgroundTask> {
     if (isInternalPromptFenced(input.sessionId)) throw new Error(`Session ${input.sessionId} is stopped`)
     assertTeamSessionCanContinue(input.sessionId)
     const existingTask = this.findBySession(input.sessionId)
@@ -2339,7 +2363,7 @@ export class BackgroundManager {
       )
     }
 
-    if (this.nativeJobs) return this.queueNativeResume(existingTask, input)
+    if (this.nativeJobs) return this.queueNativeResume(existingTask, input, onNativeOwnershipConflict)
 
     const resumeSnapshot = this.captureResumeTaskSnapshot(existingTask, input.parentSessionId)
     const completionTimer = this.completionTimers.get(existingTask.id)
@@ -2417,7 +2441,11 @@ export class BackgroundManager {
     return existingTask
   }
 
-  private async queueNativeResume(task: BackgroundTask, input: ResumeInput): Promise<BackgroundTask> {
+  private async queueNativeResume(
+    task: BackgroundTask,
+    input: ResumeInput,
+    onNativeOwnershipConflict?: () => void,
+  ): Promise<BackgroundTask> {
     const jobs = this.nativeJobs
     if (!jobs || !task.sessionId) throw new Error("Native continuation has no execution owner")
     this.resumesAwaitingAdmission.add(task.id)
@@ -2465,7 +2493,7 @@ export class BackgroundManager {
       const rawConcurrencyKey = this.getRawConcurrencyKeyFromInput(launchInput)
       const key = this.getTaskQueueKey(task, rawConcurrencyKey)
       const queue = this.queuesByKey.get(key) ?? []
-      queue.push({ task, input: launchInput, attemptID: attempt.attemptId, rawConcurrencyKey })
+      queue.push({ task, input: launchInput, attemptID: attempt.attemptId, rawConcurrencyKey, onNativeOwnershipConflict })
       this.queuesByKey.set(key, queue)
       if (task.rootSessionId) this.registerRootDescendant(task.rootSessionId)
       this.markPreStartDescendantReservation(task)

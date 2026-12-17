@@ -20,6 +20,7 @@ import { registerNativeDashboard } from "./native-dashboard"
 import { createDashboardCodeModeActivity } from "./dashboard-codemode-activity"
 import { createNativeRecoveryNotifier } from "./native-recovery-notice"
 import { bindNativeExecutorRequirements } from "./native-executor-requirement"
+import { observeNativeTeamMailboxOwnership } from "./native-team-mailbox"
 import { findRegisteredBackgroundTaskBySession } from "../features/background-agent/task-registry"
 
 export type V2SetupDeps = {
@@ -57,7 +58,14 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
     if (!context.experimental.subagent) throw new Error("Native background jobs require the host subagent domain")
     const tracker = createSessionTracker()
     const activity = createDashboardCodeModeActivity(context)
-    const bridge = startEventBridge(context, { tracker, warn, observeActivity: activity.observe })
+    const bridge = startEventBridge(context, {
+      tracker,
+      warn,
+      observeActivity: (event) => {
+        activity.observe(event)
+        observeNativeTeamMailboxOwnership(context, event)
+      },
+    })
     let hooks: Hooks | undefined
     let uninstall: (() => Promise<void>) | undefined
     let fallback: Awaited<ReturnType<typeof installNativeRuntimeFallback>>
