@@ -1,4 +1,5 @@
 import { existsSync } from "@oh-my-opencode/memory-core/fs"
+import { refreshableModelCatalog } from "@oh-my-opencode/senpi-task"
 import { join } from "node:path"
 import { memoryHookChecker } from "./spawn-supervisor-support"
 
@@ -38,6 +39,7 @@ export async function executeReflectionRun(input: {
   readonly now: () => number
   readonly finalizationContext: () => RunFinalizationContext
   readonly appendLaunched: () => Promise<void>
+  readonly onDispatch: () => void
 }): Promise<ExecutionResult | ReflectionRunResult> {
   const { run, resolution, loaded, options } = input
   const repo = new GitMemoryRepo({ dir: options.identity.paths.repo, agentId: options.identity.id })
@@ -65,6 +67,7 @@ export async function executeReflectionRun(input: {
       ...resolution.fallbacks,
     ]
     const env = options.env ?? process.env
+    const catalog = refreshableModelCatalog(options.resolveModelRegistry())
     let launched = false
     await (options.resolveAndPreflightLaunch ?? resolveAndPreflightMemoryLaunch)({
       candidates,
@@ -73,6 +76,7 @@ export async function executeReflectionRun(input: {
       env,
       envFlag: "SENPI_MEMORY_REFLECTION",
       configSources: loaded.sources,
+      ...(catalog === undefined ? {} : { catalog }),
       warn: (message, details) => options.logger?.warn(message, details),
       surfaceName: "reflection",
       attempt: async (candidate, attemptNumber, nextAttempt) => {
@@ -103,6 +107,7 @@ export async function executeReflectionRun(input: {
           await input.appendLaunched()
           launched = true
         }
+        input.onDispatch()
         return runReflectionChild(spawnArgs, {
           terminationGraceMs: options.terminationGraceMs,
           maxOutputBytes: options.maxOutputBytes,

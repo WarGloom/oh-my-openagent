@@ -22,6 +22,7 @@ import type { RemoteThreadSurface } from "../remote/ports"
 import type { SessionWatchHandlers, SessionWatchOutcome } from "../control/wait-settled"
 
 export type ThreadHostSession = {
+  readonly dormant?: boolean
   /** A verified turn answered discovery after this terminal missed its socket deadline. */
   readonly busyTurn?: true
   readonly row_evidence?: import("./row-liveness").RowLiveness | undefined
@@ -104,6 +105,8 @@ export type ThreadHostView = {
 }
 
 export type ThreadHostViewRequest = {
+  /** Each live endpoint's reply, for callers whose deadline may precede another endpoint's timeout. */
+  readonly onEndpoint?: (sessions: readonly ThreadHostSession[]) => void
   /**
    * Answer the view even when no endpoint answered, instead of raising that failure: for a send,
    * nothing live is the offline case (`queued_offline`), not an error.

@@ -12,6 +12,7 @@ import {
   selectFallbackProvider,
 } from "../../shared/model-error-classifier"
 import { transformModelForProvider } from "../../shared/provider-model-id-transform"
+import { lowerReasoningForModel } from "../../shared/agent-variant"
 import { abortWithTimeout, type AbortSessionClient } from "./abort-with-timeout"
 import {
   bindAttemptSession,
@@ -309,7 +310,10 @@ export async function tryFallbackRetry(args: {
   const nextModel = {
     providerID,
     modelID: transformedModelId,
-    variant: nextFallback.variant,
+    variant:
+      nextFallback.reasoning === undefined
+        ? nextFallback.variant
+        : lowerReasoningForModel(nextFallback.reasoning, { providerID, modelID: transformedModelId }).variant,
     reasoning: nextFallback.reasoning,
     reasoningEffort: nextFallback.reasoningEffort,
     temperature: nextFallback.temperature,

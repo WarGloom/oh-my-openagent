@@ -1,7 +1,7 @@
 import { log } from "../../shared/logger"
+import { applySessionPromptParams } from "../../shared/session-prompt-params-helpers"
 import { getTaskToastManager } from "../../features/task-toast-manager"
 import type { ChatMessageHandlerOutput, ChatMessageInput } from "../../plugin/chat-message"
-import { applySessionPromptParams } from "../../shared/session-prompt-params-helpers"
 import type { ResolvedFallbackModel } from "./hook"
 
 export async function applyFallbackToChatMessage(params: {
@@ -22,16 +22,16 @@ export async function applyFallbackToChatMessage(params: {
   }) => void | Promise<void>
   lastToastKey: Map<string, string>
 }): Promise<void> {
-  const { input, output, fallback, toast, onApplied, lastToastKey } = params
+  const { input, output, toast, onApplied, lastToastKey } = params
   const { sessionID } = input
   if (!sessionID) return
+  const loweredReasoning = applySessionPromptParams(sessionID, params.fallback)
 
   output.message["model"] = {
-    providerID: fallback.providerID,
-    modelID: fallback.modelID,
+    providerID: params.fallback.providerID,
+    modelID: params.fallback.modelID,
   }
-  const loweredReasoning = applySessionPromptParams(sessionID, fallback)
-  const variant = fallback.variant ?? loweredReasoning.variant
+  const variant = params.fallback.reasoning === undefined ? params.fallback.variant : loweredReasoning.variant
   if (variant !== undefined) {
     output.message["variant"] = variant
   } else {
@@ -39,14 +39,14 @@ export async function applyFallbackToChatMessage(params: {
   }
 
   if (toast) {
-    const key = `${sessionID}:${fallback.providerID}/${fallback.modelID}:${variant ?? ""}`
+    const key = `${sessionID}:${params.fallback.providerID}/${params.fallback.modelID}:${variant ?? ""}`
     if (lastToastKey.get(sessionID) !== key) {
       lastToastKey.set(sessionID, key)
       const variantLabel = variant ? ` (${variant})` : ""
       await Promise.resolve(
         toast({
           title: "Model fallback",
-          message: `Using ${fallback.providerID}/${fallback.modelID}${variantLabel}`,
+          message: `Using ${params.fallback.providerID}/${params.fallback.modelID}${variantLabel}`,
           variant: "warning",
           duration: 5000,
         }),
@@ -58,8 +58,8 @@ export async function applyFallbackToChatMessage(params: {
     await Promise.resolve(
       onApplied({
         sessionID,
-        providerID: fallback.providerID,
-        modelID: fallback.modelID,
+        providerID: params.fallback.providerID,
+        modelID: params.fallback.modelID,
         variant,
       }),
     )
@@ -69,10 +69,10 @@ export async function applyFallbackToChatMessage(params: {
   if (toastManager) {
     const variantLabel = variant ? ` (${variant})` : ""
     toastManager.updateTaskModelBySession(sessionID, {
-      model: `${fallback.providerID}/${fallback.modelID}${variantLabel}`,
+      model: `${params.fallback.providerID}/${params.fallback.modelID}${variantLabel}`,
       type: "runtime-fallback",
     })
   }
 
-  log("[model-fallback] Applied fallback model: " + JSON.stringify(fallback))
+  log("[model-fallback] Applied fallback model: " + JSON.stringify(params.fallback))
 }
