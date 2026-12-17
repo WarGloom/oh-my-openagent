@@ -97,6 +97,7 @@ async function createCoreAgentConfig(params: AssembleAgentConfigParams): Promise
       userCategories: pluginConfig.categories,
       currentModel,
       disabledTools: pluginConfig.disabled_tools,
+      agentOverrides: pluginConfig.agents,
     })
   }
 

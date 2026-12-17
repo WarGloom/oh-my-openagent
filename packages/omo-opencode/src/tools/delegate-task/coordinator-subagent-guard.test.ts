@@ -11,14 +11,15 @@ import { resolveSubagentExecution } from "./subagent-resolver"
 import { COORDINATOR_AGENT_NAMES } from "./constants"
 import type { ExecutorContext } from "./executor-types"
 
-function makeCtx(): ExecutorContext {
+function makeCtx(input: { agents?: unknown[]; agentOverrides?: ExecutorContext["agentOverrides"] } = {}): ExecutorContext {
   return {
     client: {
-      app: { agents: async () => ({ data: [] }) },
+      app: { agents: async () => ({ data: input.agents ?? [] }) },
       config: { get: async () => ({ data: {} }) },
     } as unknown as ExecutorContext["client"],
     manager: {} as unknown as ExecutorContext["manager"],
     directory: "/tmp/test",
+    ...(input.agentOverrides ? { agentOverrides: input.agentOverrides } : {}),
   }
 }
 
@@ -145,6 +146,134 @@ describe("coordinator subagent guard (#4027)", () => {
     expect(result.error).toContain("prometheus")
     expect(result.error).toContain("coordinator agent")
     expect(result.agentToUse).toBe("")
+  })
+})
+
+describe("explicit Prometheus delegation opt-in (agents.prometheus.mode = all)", () => {
+  const optIn = { prometheus: { mode: "all" as const } }
+  const callableRegistry = [
+    { name: "Prometheus - Plan Builder", mode: "all" },
+    { name: "prometheus", mode: "all", hidden: true },
+  ]
+  const primaryRegistry = [
+    { name: "Prometheus - Plan Builder", mode: "primary" },
+    { name: "prometheus", mode: "primary", hidden: true },
+  ]
+  const args = {
+    subagent_type: "prometheus",
+    prompt: "plan something",
+    load_skills: [],
+    run_in_background: false,
+    description: "test delegation",
+  }
+
+  test("#given the override and a mode-all registry entry #when a worker parent delegates #then the existing planner is selected by its registered name", async () => {
+    const result = await resolveSubagentExecution(
+      args,
+      makeCtx({ agents: callableRegistry, agentOverrides: optIn }),
+      "sisyphus",
+      "",
+    )
+
+    expect(result.error).toBeUndefined()
+    expect(result.agentToUse).toBe("Prometheus - Plan Builder")
+  })
+
+  test("#given a mode-all registry entry without the override #when delegating #then the coordinator guard still rejects", async () => {
+    const result = await resolveSubagentExecution(args, makeCtx({ agents: callableRegistry }), "sisyphus", "")
+
+    expect(result.agentToUse).toBe("")
+    expect(result.error).toContain("coordinator agent")
+  })
+
+  test("#given the override but a primary-only registry entry #when delegating #then it is rejected as not callable", async () => {
+    for (const allowPrimaryAgentDelegation of [false, true]) {
+      const result = await resolveSubagentExecution(
+        args,
+        makeCtx({ agents: primaryRegistry, agentOverrides: optIn }),
+        "sisyphus",
+        "",
+        { allowPrimaryAgentDelegation },
+      )
+
+      expect(result.agentToUse).toBe("")
+      expect(result.error).toBeDefined()
+    }
+  })
+
+  test("#given the override #when a plan-family parent targets any plan-family name #then recursion is rejected", async () => {
+    for (const parent of ["prometheus", "Prometheus - Plan Builder", "plan"]) {
+      for (const target of ["prometheus", "Prometheus - Plan Builder", "plan"]) {
+        const result = await resolveSubagentExecution(
+          { ...args, subagent_type: target },
+          makeCtx({ agents: callableRegistry, agentOverrides: optIn }),
+          parent,
+          "",
+        )
+
+        expect(result.agentToUse).toBe("")
+        expect(result.error).toContain("plan-family")
+      }
+    }
+  })
+
+  test("#given the override on another coordinator-shaped name #when delegating to prometheus without its own override #then the guard is keyed on prometheus only", async () => {
+    const result = await resolveSubagentExecution(
+      args,
+      makeCtx({ agents: callableRegistry, agentOverrides: { atlas: { mode: "all" } } }),
+      "sisyphus",
+      "",
+    )
+
+    expect(result.error).toContain("coordinator agent")
+  })
+
+  test("#given the override #when the team resolver asks (allowPrimaryAgentDelegation) #then the coordinator guard still rejects", async () => {
+    const result = await resolveSubagentExecution(
+      args,
+      makeCtx({ agents: callableRegistry, agentOverrides: optIn }),
+      "sisyphus",
+      "",
+      { allowPrimaryAgentDelegation: true },
+    )
+
+    expect(result.agentToUse).toBe("")
+    expect(result.error).toContain("coordinator agent")
+  })
+
+  test("#given the canonical display name set explicitly #when delegating #then the opt-in still applies", async () => {
+    const result = await resolveSubagentExecution(
+      args,
+      makeCtx({
+        agents: callableRegistry,
+        agentOverrides: { prometheus: { mode: "all", displayName: "Prometheus - Plan Builder" } },
+      }),
+      "sisyphus",
+      "",
+    )
+
+    expect(result.agentToUse).toBe("Prometheus - Plan Builder")
+  })
+
+  test("#given a renamed planner or another agent claiming a planner name #when delegating #then the guard stays closed", async () => {
+    const overridesList = [
+      { prometheus: { mode: "all" as const, displayName: "Planner" } },
+      { prometheus: { mode: "all" as const }, oracle: { displayName: "Prometheus - Plan Builder" } },
+      { prometheus: { mode: "all" as const }, explore: { displayName: "PROMETHEUS" } },
+    ]
+    for (const agentOverrides of overridesList) {
+      for (const subagent_type of ["prometheus", "Prometheus - Plan Builder"]) {
+        const result = await resolveSubagentExecution(
+          { ...args, subagent_type },
+          makeCtx({ agents: callableRegistry, agentOverrides }),
+          "sisyphus",
+          "",
+        )
+
+        expect(result.agentToUse).toBe("")
+        expect(result.error).toContain("coordinator agent")
+      }
+    }
   })
 })
 

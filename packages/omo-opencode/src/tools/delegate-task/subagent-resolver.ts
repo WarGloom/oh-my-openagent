@@ -16,7 +16,7 @@ export async function resolveSubagentExecution(
   categoryExamples: string,
   options: ResolveSubagentExecutionOptions = {},
 ): Promise<ResolveSubagentExecutionResult> {
-  const preflight = validateSubagentRequest(args, parentAgent, categoryExamples, options)
+  const preflight = validateSubagentRequest(args, parentAgent, categoryExamples, options, executorCtx.agentOverrides)
   if (preflight.kind === "invalid") {
     return preflight.result
   }

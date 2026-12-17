@@ -3,6 +3,7 @@ import { describe, expect, test, spyOn, afterEach, beforeEach, mock } from "bun:
 import * as shared from "../shared"
 import * as categoryResolver from "./category-config-resolver"
 import type { CategoryConfig } from "../config/schema"
+import { PROMETHEUS_PERMISSION } from "../agents/prometheus"
 
 let buildPrometheusAgentConfig: (typeof import("./prometheus-agent-config-builder"))["buildPrometheusAgentConfig"]
 
@@ -318,6 +319,41 @@ describe("buildPrometheusAgentConfig", () => {
 
     // then
     expect(result.mode).toBe("primary")
+  })
+  describe("#given a non-primary mode override", () => {
+    const build = (override: Record<string, unknown>, agentOverrides?: Record<string, Record<string, unknown>>) =>
+      buildPrometheusAgentConfig({
+        configAgentPlan: undefined,
+        pluginPrometheusOverride: override,
+        userCategories: undefined,
+        currentModel: undefined,
+        ...(agentOverrides ? { agentOverrides } : {}),
+      })
+
+    test("#then mode all is kept only with the canonical name, with the planner permission and prompt intact", async () => {
+      for (const override of [{ mode: "all" }, { mode: "all", displayName: "Prometheus - Plan Builder" }]) {
+        const result = await build(override)
+
+        expect(result.mode).toBe("all")
+        expect(result.permission).toEqual(PROMETHEUS_PERMISSION)
+        expect(String(result.prompt)).toContain('skill(name="ulw-plan")')
+      }
+    })
+
+    test("#then an unsupported rename, another agent claiming a planner name, or mode subagent keeps it primary", async () => {
+      const cases: Array<[Record<string, unknown>, Record<string, Record<string, unknown>> | undefined]> = [
+        [{ mode: "all", displayName: "Planner" }, undefined],
+        [{ mode: "all" }, { prometheus: { mode: "all" }, oracle: { displayName: "Prometheus - Plan Builder" } }],
+        [{ mode: "all" }, { prometheus: { mode: "all" }, momus: { displayName: "plan" } }],
+        [{ mode: "subagent" }, undefined],
+      ]
+      for (const [override, agentOverrides] of cases) {
+        const result = await build(override, agentOverrides)
+
+        expect(result.mode).toBe("primary")
+        expect(result.permission).toEqual(PROMETHEUS_PERMISSION)
+      }
+    })
   })
 
   describe("#given a Prometheus prompt override tries to replace the base prompt", () => {

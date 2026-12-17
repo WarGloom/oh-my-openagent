@@ -1,6 +1,7 @@
 import type { DelegateTaskArgs } from "./types"
+import type { ExecutorContext } from "./executor-types"
 import { getAgentConfigKey } from "../../shared/agent-display-names"
-import { isCoordinatorAgent, COORDINATOR_AGENT_NAMES, isPlanFamily } from "./constants"
+import { isCoordinatorAgent, isCoordinatorDelegationOptedIn, COORDINATOR_AGENT_NAMES, isPlanFamily } from "./constants"
 import { SISYPHUS_JUNIOR_AGENT } from "./sisyphus-junior-agent"
 import { sanitizeSubagentType } from "./subagent-discovery"
 import { getDisabledDirectSubagentGuardHint } from "./builtin-subagent-types"
@@ -22,6 +23,7 @@ export function validateSubagentRequest(
   parentAgent: string | undefined,
   categoryExamples: string,
   options: ResolveSubagentExecutionOptions,
+  agentOverrides?: ExecutorContext["agentOverrides"],
 ): SubagentRequestPreflight {
   if (!args.subagent_type?.trim()) {
     return {
@@ -69,7 +71,11 @@ Create the work plan directly - that's your job as the planning agent.`,
     }
   }
 
-  if (isCoordinatorAgent(agentName)) {
+  // The team resolver (allowPrimaryAgentDelegation) never admits a coordinator: one run, one coordinator.
+  if (
+    isCoordinatorAgent(agentName) &&
+    (options.allowPrimaryAgentDelegation || !isCoordinatorDelegationOptedIn(agentName, agentOverrides))
+  ) {
     return {
       kind: "invalid",
       result: {

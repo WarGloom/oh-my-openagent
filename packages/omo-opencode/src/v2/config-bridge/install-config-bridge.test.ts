@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test"
 import type { V2AgentInfo, V2ModelInfo } from "../context-types"
 import { createFakePluginContext } from "../fake-plugin-context"
 import { installConfigBridge } from "./install-config-bridge"
+import { migratePermissionConfig } from "./migrate-agent"
 import { bindModelConfigReload } from "../model-config-reload"
 
 type ConfigHook = Parameters<typeof installConfigBridge>[1]
@@ -410,6 +411,55 @@ describe("installConfigBridge", () => {
       expect(fake.builtAgents().get("build")?.permissions.slice(-2)).toEqual(globalRules)
       const sisyphus = fake.builtAgents().get("Sisyphus")?.permissions ?? []
       expect(sisyphus.slice(-3)).toEqual([...globalRules, { action: "question", resource: "*", effect: "allow" }])
+    })
+  })
+
+  describe("#given Prometheus registered for subagent use", () => {
+    const planFamilyDenies = [
+      { action: "subagent", resource: "plan", effect: "deny" },
+      { action: "subagent", resource: "prometheus", effect: "deny" },
+      { action: "subagent", resource: "Prometheus - Plan Builder", effect: "deny" },
+    ]
+    const permissions = [
+      { task: "allow", "*": "deny" },
+      { task: "allow", "*": "ask" },
+      { task: "ask", subagent: "allow" },
+    ]
+
+    it.each(permissions)("#when installed with %o #then its rules keep their order and only the plan-family denies follow", async (permission) => {
+      // given both registered Prometheus names and an unrelated mode-all agent with the same rules
+      const fake = createFakePluginContext({ agents: [build] })
+      const hook = hookReturning({
+        agent: {
+          "Prometheus - Plan Builder": { mode: "all", permission },
+          prometheus: { mode: "all", hidden: true, permission },
+          reviewer: { mode: "all", permission },
+        },
+      })
+
+      // when
+      await installConfigBridge(fake.context, hook, { warn: () => {}, debounceMs: 0 })
+
+      // then
+      const original = migratePermissionConfig(undefined, permission)
+      for (const id of ["Prometheus - Plan Builder", "prometheus"]) {
+        const rules = fake.builtAgents().get(id)?.permissions ?? []
+        expect(rules.slice(-(original.length + planFamilyDenies.length))).toEqual([...original, ...planFamilyDenies])
+      }
+      expect(fake.builtAgents().get("reviewer")?.permissions.slice(-original.length)).toEqual(original)
+    })
+
+    it("#when Prometheus stays primary #then no denies are added", async () => {
+      const fake = createFakePluginContext({ agents: [build] })
+      const hook = hookReturning({ agent: { "Prometheus - Plan Builder": { mode: "primary", permission: { task: "allow" } } } })
+
+      await installConfigBridge(fake.context, hook, { warn: () => {}, debounceMs: 0 })
+
+      expect(fake.builtAgents().get("Prometheus - Plan Builder")?.permissions.at(-1)).toEqual({
+        action: "subagent",
+        resource: "*",
+        effect: "allow",
+      })
     })
   })
 

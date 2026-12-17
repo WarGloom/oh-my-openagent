@@ -1,5 +1,5 @@
 import type { AvailableCategory, AvailableSkill } from "../../agents/dynamic-agent-prompt-builder"
-import { getAgentConfigKey } from "../../shared/agent-display-names"
+import { getAgentConfigKey, getAgentDisplayName } from "../../shared/agent-display-names"
 import { truncateDescription } from "../../shared/truncate-description"
 export {
   builtinCategoryGateModels,
@@ -411,4 +411,29 @@ export function isCoordinatorAgent(agentName: string | undefined): boolean {
   if (!agentName) return false
   const normalized = getAgentConfigKey(agentName).toLowerCase().trim()
   return COORDINATOR_AGENT_NAMES.some((name) => normalized === name)
+}
+
+/**
+ * A coordinator is a task() target only when the user registers that same role with
+ * `agents.<name>.mode = "all"`. The resolver still requires the matched host agent to be
+ * mode "all", so a config entry alone never turns a primary-only agent into a target.
+ * The md-only matcher and the plan-family checks recognize the planner by its canonical names,
+ * so a renamed coordinator, or another agent claiming one of those names, keeps the guard closed.
+ */
+export function isCoordinatorDelegationOptedIn(
+  agentName: string,
+  agentOverrides: Readonly<Record<string, { readonly mode?: string; readonly displayName?: string } | undefined>> | undefined,
+): boolean {
+  if (!isCoordinatorAgent(agentName) || !agentOverrides) return false
+  const configKey = getAgentConfigKey(agentName).toLowerCase().trim()
+  if (!Object.hasOwn(agentOverrides, configKey) || agentOverrides[configKey]?.mode !== "all") return false
+  const canonicalName = getAgentDisplayName(configKey)
+  if (getAgentDisplayName(configKey, agentOverrides) !== canonicalName) return false
+  const reserved = new Set([configKey, canonicalName, ...PLAN_FAMILY_NAMES].map((name) => name.toLowerCase()))
+  return !Object.entries(agentOverrides).some(
+    ([key, override]) =>
+      key.toLowerCase() !== configKey &&
+      override?.displayName !== undefined &&
+      reserved.has(override.displayName.trim().toLowerCase()),
+  )
 }

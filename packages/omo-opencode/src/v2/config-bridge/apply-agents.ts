@@ -1,6 +1,19 @@
-import type { V2AgentEditor } from "../context-types"
+import type { V2AgentEditor, V2PermissionRule } from "../context-types"
+import { getAgentDisplayName } from "../../shared/agent-display-names"
+import { isCoordinatorAgent, PLAN_FAMILY_NAMES } from "../../tools/delegate-task/constants"
 import { intendedSkillPermissions } from "./agent-skill-defaults"
 import type { DesiredConfig } from "./desired-config"
+
+/**
+ * A coordinator registered for subagent use (OMO keeps Prometheus primary unless the user opted in) is
+ * reachable through host routes that skip OMO's plan-family preflight. Its own rules keep their order;
+ * these denies come last, so V2's last-match evaluation cannot reopen a plan-family target.
+ */
+function planFamilyDenies(id: string, mode: string): V2PermissionRule[] {
+  if (!isCoordinatorAgent(id) || mode === "primary") return []
+  const targets = new Set(PLAN_FAMILY_NAMES.flatMap((name) => [name, getAgentDisplayName(name)]))
+  return [...targets].map((resource) => ({ action: "subagent", resource, effect: "deny" }))
+}
 
 /**
  * Applies the desired agents inside a 2.x agent transform, in the order the host applies its own
@@ -29,7 +42,7 @@ export function applyDesiredAgents(editor: V2AgentEditor, desired: DesiredConfig
       if (patch.color !== undefined) agent.color = patch.color
       if (patch.steps !== undefined) agent.steps = patch.steps
       Object.assign(agent.request.body, patch.requestBody)
-      agent.permissions.push(...patch.permissions.map((rule) => ({ ...rule })))
+      agent.permissions.push(...patch.permissions.map((rule) => ({ ...rule })), ...planFamilyDenies(id, agent.mode))
     })
   }
   if (desired.defaultAgent !== undefined) editor.default(desired.defaultAgent)

@@ -555,6 +555,60 @@ describe("Plan agent demote behavior", () => {
     expect(agents[prometheusKey]).toBeDefined()
     expect(agents[prometheusKey].mode).toBe("primary")
   })
+  test("an explicit agents.prometheus.mode all keeps the same planner and its permissions, and registers both names as mode all", async () => {
+    // given the user opts the existing planner into subagent use
+    const pluginConfig = createPluginConfig({
+      sisyphus_agent: { planner_enabled: true },
+      agents: { prometheus: { mode: "all", prompt_append: "user append" } },
+    })
+    const config: Record<string, unknown> = { model: "anthropic/claude-opus-4-7", agent: {} }
+    const handler = createConfigHandler({
+      ctx: { directory: "/tmp" },
+      pluginConfig,
+      modelCacheState: { anthropicContext1MEnabled: false, modelContextLimitsCache: new Map() },
+    })
+
+    // when the full config hook runs
+    await handler(config)
+
+    // then the one planner entry, its hidden alias and its prompt survive with mode all
+    const agents = config.agent as Record<string, { mode?: string; hidden?: boolean; prompt?: string; permission?: Record<string, unknown> }>
+    const prometheusKey = getAgentListDisplayName("prometheus")
+    expect(Object.keys(agents).filter((key) => key.toLowerCase().includes("prometheus")).sort()).toEqual(
+      [prometheusKey, "prometheus"].sort(),
+    )
+    expect(agents[prometheusKey].mode).toBe("all")
+    expect(agents[prometheusKey].hidden).not.toBe(true)
+    expect(agents[prometheusKey].prompt).toContain("user append")
+    expect(agents.prometheus.mode).toBe("all")
+    expect(agents.prometheus.hidden).toBe(true)
+    expect(agents[prometheusKey].permission?.task).toBe("allow")
+    expect(agents.prometheus.permission).toEqual(agents[prometheusKey].permission)
+    expect(agents.plan?.mode).toBe("subagent")
+  })
+
+  test("a renamed planner with mode all stays primary with its plain task permission", async () => {
+    // given the opt-in is combined with a custom display name the planner guards do not recognize
+    const pluginConfig = createPluginConfig({
+      sisyphus_agent: { planner_enabled: true },
+      agents: { prometheus: { mode: "all", displayName: "Planner" } },
+    })
+    const config: Record<string, unknown> = { model: "anthropic/claude-opus-4-7", agent: {} }
+    const handler = createConfigHandler({
+      ctx: { directory: "/tmp" },
+      pluginConfig,
+      modelCacheState: { anthropicContext1MEnabled: false, modelContextLimitsCache: new Map() },
+    })
+
+    // when the full config hook runs
+    await handler(config)
+
+    // then the renamed entry and its alias stay primary-only, without the opt-in rules
+    const agents = config.agent as Record<string, { mode?: string; permission?: Record<string, unknown> }>
+    expect(agents.Planner.mode).toBe("primary")
+    expect(agents.Planner.permission?.task).toBe("allow")
+    expect(agents.prometheus.mode).toBe("primary")
+  })
 })
 
 describe("hidden config-key aliases after applyToolConfig", () => {

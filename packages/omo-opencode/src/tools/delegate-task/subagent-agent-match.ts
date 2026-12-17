@@ -1,5 +1,5 @@
 import type { ExecutorContext } from "./executor-types"
-import { isPlanAgent } from "./constants"
+import { isCoordinatorAgent, isPlanAgent } from "./constants"
 import type { AgentInfo } from "./subagent-discovery"
 import {
   findCallableAgentMatch,
@@ -119,6 +119,18 @@ export async function resolveSubagentAgentMatch(
         agentToUse: "",
         categoryModel: undefined,
         error: `Unknown agent: "${requestedAgent}". Available agents: ${listCallableAgentNames(mergedAgents)}`,
+      },
+    }
+  }
+
+  // Preflight admits a coordinator only on explicit task opt-in; it must also be registered as mode "all".
+  if (isCoordinatorAgent(requestedAgent) && matchedAgent.mode !== "all") {
+    return {
+      kind: "error",
+      result: {
+        agentToUse: "",
+        categoryModel: undefined,
+        error: `Cannot delegate to "${stripAgentListSortPrefix(matchedAgent.name)}" via task: it is not registered with mode "all".`,
       },
     }
   }

@@ -4,11 +4,14 @@ import { PROMETHEUS_PERMISSION, getPrometheusPrompt } from "../agents/prometheus
 import { resolvePromptAppend } from "../agents/builtin-agents/resolve-file-uri"
 import { AGENT_MODEL_REQUIREMENTS } from "../shared/model-requirements"
 import type { FallbackEntry } from "../shared/model-requirements"
-import { fetchAvailableModels, readConnectedProvidersCache, resolveModelPipeline } from "../shared"
+import { fetchAvailableModels, log, readConnectedProvidersCache, resolveModelPipeline } from "../shared"
+import { isCoordinatorDelegationOptedIn } from "../tools/delegate-task/constants"
 import { resolveCategoryConfig } from "./category-config-resolver"
 
 type PrometheusOverride = Record<string, unknown> & {
   category?: string
+  mode?: string
+  displayName?: string
   model?: string
   reasoning?: string
   variant?: string
@@ -40,6 +43,8 @@ export async function buildPrometheusAgentConfig(params: {
   userCategories: Record<string, CategoryConfig> | undefined
   currentModel: string | undefined
   disabledTools?: readonly string[]
+  /** Every agent override, so a name another agent claims keeps the planner primary. */
+  agentOverrides?: Parameters<typeof isCoordinatorDelegationOptedIn>[1]
 }): Promise<Record<string, unknown>> {
   const categoryConfig = params.pluginPrometheusOverride?.category
     ? resolveCategoryConfig(params.pluginPrometheusOverride.category, params.userCategories)
@@ -114,6 +119,16 @@ export async function buildPrometheusAgentConfig(params: {
         merged.prompt = merged.prompt + "\n" + resolvePromptAppend(promptAddition)
       }
     }
+  }
+  // Prometheus leaves primary mode only through the supported task opt-in (canonical names, mode "all").
+  if (
+    merged.mode !== "primary" &&
+    !isCoordinatorDelegationOptedIn("prometheus", params.agentOverrides ?? { prometheus: override })
+  ) {
+    log("[prometheus-agent-config] Keeping Prometheus primary: subagent use needs its canonical name and mode all", {
+      mode: merged.mode,
+    })
+    merged.mode = "primary"
   }
   return merged
 }
