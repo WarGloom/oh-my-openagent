@@ -27,6 +27,7 @@ export type EventBridge = {
 export type EventBridgeDeps = {
   readonly tracker: SessionTracker
   readonly warn: (message: string) => void
+  readonly observeActivity?: (event: V2Event) => void
   /** First wait before resubscribing after the stream breaks; doubles up to MAX_RETRY_DELAY_MS. */
   readonly retryDelayMs?: number
 }
@@ -77,6 +78,7 @@ export function startEventBridge(context: V2PluginContext, deps: EventBridgeDeps
   }
 
   const handle = (event: V2Event): void => {
+    deps.observeActivity?.(event)
     if (event.type === "session.inbox.delivered" && isRecord(event.data) && typeof event.data.sessionID === "string") {
       const { sessionID, inboxID } = event.data
       queue = queue

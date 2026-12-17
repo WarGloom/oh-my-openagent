@@ -12,6 +12,7 @@ import {
 } from "./dashboard-projection"
 import { projectDashboardActivity } from "./dashboard-activity"
 import { createDashboardActions, DashboardRetryUnavailableError } from "./native-dashboard-actions"
+import type { createDashboardCodeModeActivity } from "./dashboard-codemode-activity"
 
 const sessionEvent = z.object({ sessionID: z.string() })
 const activityEvents = new Set([
@@ -24,7 +25,11 @@ const activityEvents = new Set([
   "session.metadata.updated",
 ])
 
-export async function registerNativeDashboard(context: V2PluginContext, owners?: DashboardOwners) {
+export async function registerNativeDashboard(
+  context: V2PluginContext,
+  owners?: DashboardOwners,
+  codeMode?: ReturnType<typeof createDashboardCodeModeActivity>,
+) {
   const interest = new Set<string>()
   const deleted = new Set<string>()
   const priorTeams = new Map<string, readonly string[]>()
@@ -69,11 +74,15 @@ export async function registerNativeDashboard(context: V2PluginContext, owners?:
     const activity = await projectDashboardActivity(context, current, [
       // Only live tasks can have a busy session; finished rows would cost one host lookup each per call.
       ...snapshot.tasks.rows.flatMap((task) =>
-        task.sessionId !== undefined && (task.status === "running" || task.status === "pending") ? [task.sessionId] : [],
+        task.sessionId !== undefined && (task.status === "running" || task.status === "pending")
+          ? [task.sessionId]
+          : [],
       ),
       ...teamSessions,
     ])
     if (disposed || !interest.has(sessionID)) return null
+    const existing = new Set(activity.agents.map((agent) => agent.sessionId))
+    activity.agents.push(...(codeMode?.rows(sessionID).filter((agent) => !existing.has(agent.sessionId)) ?? []))
     return { revision: observedRevision, sessionID, ...snapshot, activity }
   }
   const actions = createDashboardActions(owners, authorized)
@@ -152,6 +161,7 @@ export async function registerNativeDashboard(context: V2PluginContext, owners?:
     for (const id of interest) dirty(id)
   }
   const offBackground = owners?.backgroundManager.onVisibleChange(dirty)
+  const offCodeMode = codeMode?.onChange(dirty)
   const offMonitor = owners?.monitorManager?.onVisibleChange(dirty)
   const offTeam = owners?.teamModeConfig?.enabled
     ? subscribeTeamRuntimeChanges((runID) => {
@@ -183,6 +193,7 @@ export async function registerNativeDashboard(context: V2PluginContext, owners?:
     if (disposed) return
     disposed = true
     offBackground?.()
+    offCodeMode?.()
     offMonitor?.()
     offTeam?.()
     controller.abort()

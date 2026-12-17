@@ -17,6 +17,7 @@ import { bindNativeIdleArbiter, NativeIdleArbiter } from "./native-idle-arbiter"
 import { isNativeRecoveryPending } from "./native-recovery-state"
 import { settleCompactionRestore } from "./compaction-continuation"
 import { registerNativeDashboard } from "./native-dashboard"
+import { createDashboardCodeModeActivity } from "./dashboard-codemode-activity"
 import { createNativeRecoveryNotifier } from "./native-recovery-notice"
 import { bindNativeExecutorRequirements } from "./native-executor-requirement"
 import { findRegisteredBackgroundTaskBySession } from "../features/background-agent/task-registry"
@@ -55,7 +56,8 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
     const background: V2BackgroundLifecycle = new V2BackgroundLifecycle(context, unboundContext.storage)
     if (!context.experimental.subagent) throw new Error("Native background jobs require the host subagent domain")
     const tracker = createSessionTracker()
-    const bridge = startEventBridge(context, { tracker, warn })
+    const activity = createDashboardCodeModeActivity(context)
+    const bridge = startEventBridge(context, { tracker, warn, observeActivity: activity.observe })
     let hooks: Hooks | undefined
     let uninstall: (() => Promise<void>) | undefined
     let fallback: Awaited<ReturnType<typeof installNativeRuntimeFallback>>
@@ -128,7 +130,7 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
       fallback = await installNativeRuntimeFallback(context, hooks)
       bridge.setInterceptor(fallback?.beforeEvent)
       uninstall = await installHooks(context, hooks, { warn })
-      dashboard = await registerNativeDashboard(context, getV2DashboardOwners(context))
+      dashboard = await registerNativeDashboard(context, getV2DashboardOwners(context), activity)
       if (fallback) {
         const installedFallback = fallback
         const uninstallHooks = uninstall
@@ -146,6 +148,7 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
       })
     } catch (error) {
       bridge.stop()
+      activity.dispose()
       await dashboard?.dispose()
       await idleListener?.dispose()
       await arbiter?.dispose()
@@ -165,6 +168,7 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
       stopping = true
       recoveryAbort.abort()
       bridge.stop()
+      activity.dispose()
       jobs?.stop()
       await background.dispose()
       await backgroundStart
