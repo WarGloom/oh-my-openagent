@@ -54,14 +54,20 @@ export interface SkillLoadOptions {
   /** Native skill accessor from PluginInput for discovering skills registered via config.skills.paths */
   nativeSkills?: {
     all():
-      | { name: string; description: string; location: string; content: string }[]
-      | Promise<{ name: string; description: string; location: string; content: string }[]>
+      | { readonly id?: string; name: string; description: string; location: string; content: string }[]
+      | Promise<{ readonly id?: string; name: string; description: string; location: string; content: string }[]>
     get(
       name: string,
     ):
-      | { name: string; description: string; location: string; content: string }
+      | { readonly id?: string; name: string; description: string; location: string; content: string }
       | undefined
-      | Promise<{ name: string; description: string; location: string; content: string } | undefined>
+      | Promise<{ readonly id?: string; name: string; description: string; location: string; content: string } | undefined>
+    availableFor?(actor: {
+      readonly sessionID?: string
+      readonly agent?: string
+    }): Promise<
+      { readonly id?: string; name: string; description: string; location: string; content: string }[] | undefined
+    >
     dirs(): string[] | Promise<string[]>
   }
   includeSkillsInDescription?: boolean

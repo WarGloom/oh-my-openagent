@@ -40,6 +40,10 @@ export type V2ExperimentalSkillDomain = {
   }) => Promise<V2SkillSnapshot>
   readonly activations: (input: { readonly sessionID: string }) => Promise<ReadonlyArray<V2SkillSnapshot>>
   readonly activation: (input: { readonly sessionID: string; readonly skillID: string }) => Promise<V2SkillSnapshot>
+  readonly list?: (input?: {
+    readonly sessionID?: string
+    readonly agent?: string
+  }) => Promise<ReadonlyArray<V2SkillInfo>>
 }
 
 export type V2SubagentSkillAdmission = {

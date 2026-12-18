@@ -6,6 +6,7 @@ import { log } from "../shared"
 import type { SkillLoadOptions } from "../tools/skill/types"
 import type { PluginContext } from "./types"
 import { getNativeSkillState } from "../v2/native-skill-state"
+import type { V2SkillInfo } from "../v2/native-skill-types"
 import type { LoadedSkill } from "../features/opencode-skill-loader"
 import { mergeNativeSkills } from "../tools/skill/native-skills"
 import { loadSkillFromPath } from "@oh-my-opencode/skills-loader-core/opencode-skill-loader/loaded-skill-from-path"
@@ -91,14 +92,26 @@ function getGeneratedClientFromPluginClient(client: PluginContext["client"]): un
 export function getPluginInputNativeSkills(ctx: PluginContext): NativeSkills | undefined {
   const state = getNativeSkillState(ctx)
   if (state) {
-    const all = async () =>
-      (await state.context.skill.list()).data.map((skill) => ({
-        name: skill.name,
-        description: skill.description ?? "",
-        location: skill.path,
-        content: skill.content,
-      }))
-    return { all, get: async (name) => (await all()).find((skill) => skill.name === name), dirs: () => [] }
+    const mapSkill = (skill: V2SkillInfo) => ({
+      id: skill.id,
+      name: skill.name,
+      description: skill.description ?? "",
+      location: skill.path,
+      content: skill.content,
+    })
+    const all = async () => (await state.context.skill.list()).data.map(mapSkill)
+    const listFiltered = state.context.experimental.skill.list
+    const availableFor =
+      typeof listFiltered === "function"
+        ? async (actor: { readonly sessionID?: string; readonly agent?: string }) =>
+            (await listFiltered(actor)).map(mapSkill)
+        : undefined
+    return {
+      all,
+      get: async (name) => (await all()).find((skill) => skill.name === name),
+      ...(availableFor ? { availableFor } : {}),
+      dirs: () => [],
+    }
   }
   const value = getObjectProperty(ctx, "skills")
   return isNativeSkills(value) ? value : undefined
@@ -114,6 +127,7 @@ export function applySkillsEnableToNativeSkills(
   if (enable.length === 0) return nativeSkills
 
   const enabledNames = new Set(enable)
+  const baseAvailableFor = nativeSkills.availableFor
   return {
     async all() {
       return (await nativeSkills.all()).filter((skill) => enabledNames.has(skill.name))
@@ -121,6 +135,14 @@ export function applySkillsEnableToNativeSkills(
     async get(name) {
       return enabledNames.has(name) ? nativeSkills.get(name) : undefined
     },
+    ...(baseAvailableFor
+      ? {
+          async availableFor(actor: { readonly sessionID?: string; readonly agent?: string }) {
+            const list = await baseAvailableFor(actor)
+            return list?.filter((skill) => enabledNames.has(skill.name))
+          },
+        }
+      : {}),
     dirs: () => nativeSkills.dirs(),
   }
 }

@@ -15,6 +15,7 @@ import {
 import { detectWorktreePath } from "@oh-my-opencode/skills-loader-core/shared/project-discovery-dirs"
 
 export type NativeSkillEntry = {
+  readonly id?: string
   name: string
   description: string
   location: string

@@ -27,6 +27,7 @@ import { executeNativeDelegate } from "./native-execution"
 import { getJevRoutingEligibility } from "./jev-routing"
 import { mergeCategories } from "../../shared/merge-categories"
 import { suggestDelegateSkills } from "./jev-skill-suggestions"
+import { stripAgentListSortPrefix } from "../../shared/agent-display-names"
 import { ExecutorRequirementError, assertRequiredModel } from "../../shared/delegated-executor-requirement"
 import { resolveRequiredCategory } from "./required-category-resolution"
 import { configuredContentFilterModel } from "./configured-content-filter-model"
@@ -45,6 +46,39 @@ async function loadNativeSkillEntries(
     const errorMessage = err instanceof Error ? err.message : String(err)
     log("[delegate-task] nativeSkills.all() failed; skipping native skills", { error: errorMessage })
     return []
+  }
+}
+
+function nativeSkillKey(entry: NativeSkillEntry): string {
+  return entry.id ?? `${entry.name}\0${entry.location}`
+}
+
+async function loadPermittedNativeSkillEntries(
+  nativeSkills: DelegateTaskToolOptions["nativeSkills"] | undefined,
+  parentActor: { readonly sessionID: string; readonly agent?: string },
+  targetAgent: string,
+): Promise<NativeSkillEntry[] | undefined> {
+  if (typeof nativeSkills?.availableFor !== "function") {
+    log("[delegate-task] host lacks permission-filtered skill list; skipping auto-suggested skills")
+    return undefined
+  }
+  try {
+    const [parentList, childList] = await Promise.all([
+      nativeSkills.availableFor(parentActor),
+      nativeSkills.availableFor({ agent: targetAgent }),
+    ])
+    if (!Array.isArray(parentList) || !Array.isArray(childList)) {
+      log("[delegate-task] permission-filtered skill list unavailable; skipping auto-suggested skills")
+      return undefined
+    }
+    const childKeys = new Set(childList.map(nativeSkillKey))
+    return parentList.filter((entry) => childKeys.has(nativeSkillKey(entry)))
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err)
+    log("[delegate-task] nativeSkills.availableFor() failed; skipping auto-suggested skills", {
+      error: errorMessage,
+    })
+    return undefined
   }
 }
 
@@ -189,6 +223,7 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
       let nativeSkillEntries: NativeSkillEntry[] | undefined
       if (
         skillsOmitted &&
+        !options.manager.nativeJobs &&
         !delegateTaskArgs.task_id &&
         modelOptions.jevRouting?.mode === "active" &&
         delegateTaskArgs.model_routing !== false
@@ -196,11 +231,10 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
         nativeSkillEntries = await loadNativeSkillEntries(options.nativeSkills)
         const nativeInfos: SkillInfo[] = []
         mergeNativeSkillInfos(nativeInfos, nativeSkillEntries, options.disabledSkills, options.directory)
-        const candidates = options.manager.nativeJobs ? nativeInfos : [...availableSkills, ...nativeInfos]
         delegateTaskArgs.load_skills = await suggestDelegateSkills({
           description: delegateTaskArgs.description,
           prompt: delegateTaskArgs.prompt,
-          skills: candidates,
+          skills: [...availableSkills, ...nativeInfos],
           disabledSkills: options.disabledSkills,
           config: modelOptions.jevRouting,
           modelRouting: delegateTaskArgs.model_routing,
@@ -241,6 +275,41 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
       })
 
       const parentContext = await resolveParentContext(ctx, options.client)
+
+      const suggestNativeSkillsForTarget = async (targetAgent: string) => {
+        if (
+          !skillsOmitted ||
+          !options.manager.nativeJobs ||
+          delegateTaskArgs.task_id ||
+          modelOptions.jevRouting?.mode !== "active" ||
+          delegateTaskArgs.model_routing === false
+        )
+          return
+        const parentAgent = ctx.agent ?? parentContext.agent
+        const permitted = await loadPermittedNativeSkillEntries(
+          options.nativeSkills,
+          {
+            sessionID: parentContext.sessionID,
+            ...(parentAgent === undefined ? {} : { agent: parentAgent }),
+          },
+          stripAgentListSortPrefix(targetAgent),
+        )
+        if (!permitted || permitted.length === 0) {
+          delegateTaskArgs.load_skills = []
+          return
+        }
+        const nativeInfos: SkillInfo[] = []
+        mergeNativeSkillInfos(nativeInfos, permitted, options.disabledSkills, options.directory)
+        delegateTaskArgs.load_skills = await suggestDelegateSkills({
+          description: delegateTaskArgs.description,
+          prompt: delegateTaskArgs.prompt,
+          skills: nativeInfos,
+          disabledSkills: options.disabledSkills,
+          config: modelOptions.jevRouting,
+          modelRouting: delegateTaskArgs.model_routing,
+          signal: ctx.abort,
+        })
+      }
 
       if (delegateTaskArgs.task_id) {
         ctx.abort?.throwIfAborted()
@@ -359,7 +428,8 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
             availableSkills,
             nativeSkillInfos,
           })
-          if (options.manager.nativeJobs)
+          if (options.manager.nativeJobs) {
+            await suggestNativeSkillsForTarget(agentToUse)
             return withRoutingNotice(
               executeNativeDelegate({
                 args: { ...delegateTaskArgs, run_in_background: true },
@@ -372,6 +442,7 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
                 fallbackChain,
               }),
             )
+          }
           return withRoutingNotice(
             executeUnstableAgentTask(
               delegateTaskArgs,
@@ -456,7 +527,8 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
 
       ctx.abort?.throwIfAborted()
 
-      if (options.manager.nativeJobs)
+      if (options.manager.nativeJobs) {
+        await suggestNativeSkillsForTarget(agentToUse)
         return withRoutingNotice(
           executeNativeDelegate({
             args: delegateTaskArgs,
@@ -469,6 +541,7 @@ export function createDelegateTask(options: DelegateTaskToolOptions): ToolDefini
             fallbackChain,
           }),
         )
+      }
 
       if (runInBackground) {
         return withRoutingNotice(
