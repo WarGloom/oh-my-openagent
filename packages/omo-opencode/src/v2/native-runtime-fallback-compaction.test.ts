@@ -188,3 +188,46 @@ test.each([
     runtime.dispose?.()
   }
 })
+
+test.each([
+  { scenario: "another candidate is eligible", available: true, auxiliary: false, calls: ["interrupt", "switchModel", "synthetic"] },
+  { scenario: "the chain is exhausted", available: false, auxiliary: false, calls: [] },
+  { scenario: "a dedicated compaction model failed", available: true, auxiliary: true, calls: [] },
+])("compaction failure the host will not retry opens the recovery hold in the run: $scenario", async ({ available, auxiliary, calls }) => {
+  // given
+  const sessionID = "ses_compaction_hold"
+  const model = { providerID: "fixture", id: "broken" }
+  const fake = createFakePluginContext({ sessionAgent: "sisyphus", sessionInfo: { model, parentID: "parent" } })
+  const input = createPluginInput(fake.context, { tracker: createSessionTracker(), warn: () => {} })
+  const runtime = createRuntimeFallbackHook(input, {
+    pluginConfig: OhMyOpenCodeConfigSchema.parse({
+      agents: { sisyphus: { models: available ? ["fixture/broken", "fixture/healthy"] : ["fixture/broken"] } },
+    }),
+    config: { enabled: true, timeout_seconds: 0, notify_on_fallback: false },
+  })
+  const hooks: Hooks = {}
+  bindNativeRuntimeFallback(hooks, runtime)
+  const installed = await installNativeRuntimeFallback(fake.context, hooks)
+  if (!installed) throw new Error("Native fallback was not installed")
+  try {
+    // when
+    await fake.triggerRetry({
+      sessionID,
+      agent: "sisyphus",
+      model: auxiliary ? { providerID: "fixture", id: "dedicated-summary" } : model,
+      kind: "compaction",
+      error: { type: "provider.quota", status: 429, message: "All 4 enabled account(s) are quota-exhausted upstream." },
+      attempt: 2,
+      decision: { retry: false },
+    })
+    // then
+    expect(fake.sessionCalls.map((call) => call.kind)).toEqual(calls)
+    expect((await fake.context.session.get({ sessionID })).model).toEqual(
+      calls.length > 0 ? { providerID: "fixture", id: "healthy" } : model,
+    )
+  } finally {
+    runtime.native?.forget(sessionID)
+    await installed.dispose()
+    runtime.dispose?.()
+  }
+})

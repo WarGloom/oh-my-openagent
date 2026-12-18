@@ -309,6 +309,27 @@ export async function installNativeRuntimeFallback(
       })
     return recovered
   }
+  // One host admission switches the model and resumes only while the boundary is still the newest entry.
+  const continueOnModel = async (sessionID: string, boundaryID: string, model: V2ModelRef) => {
+    if (disposed) return "declined" as const
+    const outcome = await context.experimental.session.continueAfterFailure({
+      sessionID,
+      boundaryID,
+      id: recoveryMessageID(boundaryID),
+      model,
+      text: "Continue the existing task after the model failure. Preserve completed work.",
+    })
+    switch (outcome) {
+      case "stale":
+        return "declined" as const
+      case "duplicate":
+        return "duplicate" as const
+      case "admitted":
+        return undefined
+      default:
+        return outcome satisfies never
+    }
+  }
   const registration = await context.session.hook("retry", async (event) => {
     if (
       event.error.type === "provider.content-filter" &&
@@ -386,6 +407,40 @@ export async function installNativeRuntimeFallback(
         if (nativeRecoveryState.contentFilterPending.get(event.sessionID) === pending)
           nativeRecoveryState.contentFilterPending.delete(event.sessionID)
       }
+      return
+    }
+    // A compaction the host will not retry fails the run, and a delegated child's parent hears of that failure before
+    // the terminal fallback could continue it. Recover while the run is still active, so the host holds the parent
+    // report until the continuation is admitted or the recovery ends.
+    if (event.kind === "compaction" && !event.decision.retry) {
+      const session = await context.session.get({ sessionID: event.sessionID })
+      // A dedicated compaction model would not change when the selected session model changes.
+      if (
+        disposed ||
+        session.location.directory !== context.location.directory ||
+        !session.model ||
+        session.model.providerID !== event.model.providerID ||
+        session.model.id !== event.model.id
+      )
+        return
+      const history = await context.session.context({ sessionID: event.sessionID })
+      if (disposed) return
+      await recover(
+        {
+          sessionID: event.sessionID,
+          kind: "compaction",
+          agent: session.agent,
+          userMessageID: history.findLast((message) => message.type === "user")?.id,
+          model: `${session.model.providerID}/${session.model.id}`,
+          variant: session.model.variant,
+          error: event.error,
+        },
+        async (model) =>
+          (await context.experimental.session.recover({ sessionID: event.sessionID }, async ({ boundaryID }) =>
+            (await continueOnModel(event.sessionID, boundaryID, model)) === undefined))
+            ? undefined
+            : "declined",
+      )
       return
     }
     if ((event.kind === undefined || event.kind === "primary") && isRateLimit(event.error) && event.decision.retry)
@@ -531,27 +586,7 @@ export async function installNativeRuntimeFallback(
             variant: currentSession.model?.variant,
             error: failure,
           },
-          async (model) => {
-            if (disposed) return "declined"
-            // One host admission switches the model and resumes only while this failure is still the newest entry.
-            const outcome = await context.experimental.session.continueAfterFailure({
-              sessionID,
-              boundaryID: failureID,
-              id: recoveryMessageID(failureID),
-              model,
-              text: "Continue the existing task after the model failure. Preserve completed work.",
-            })
-            switch (outcome) {
-              case "stale":
-                return "declined"
-              case "duplicate":
-                return "duplicate"
-              case "admitted":
-                return
-              default:
-                return outcome satisfies never
-            }
-          },
+          (model) => continueOnModel(sessionID, failureID, model),
         )
         return recovered
       })
