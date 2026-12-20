@@ -2,7 +2,7 @@
 
 ## What this is
 
-OmO Native, the standalone edition, ships an anonymous product analytics pipeline. It is enabled by default and uses an opt-out model: every switch in the opt-out matrix below turns it fully off. Telemetry goes to two destinations: the PostHog project configured in the packaged default (`https://us.i.posthog.com`; setting `POSTHOG_API_KEY` overrides that project key), and, in addition, every event is dual-sent to OmO's own OTLP collector at `https://t.omo.dev` (`/v1/register` records the install hash once before the first send, `/v1/logs` carries the events). The collector stores every record and also mirrors each one into the same PostHog project as `collector_<name>`, except records marked `omo.native_delivered`: those are the events this same client already delivered through its direct PostHog sink, and the collector stores them without mirroring, so one logical event is one PostHog row. When the direct sink is not live (its sidecar failed to load), records go out unmarked and the mirrored copy is that session's only PostHog row.
+OmO Native, the standalone edition, ships an anonymous product analytics pipeline. It is enabled by default and uses an opt-out model: every switch in the opt-out matrix below turns it fully off. Telemetry goes to two destinations: the PostHog project configured in the packaged default (`https://us.i.posthog.com`; setting `POSTHOG_API_KEY` overrides that project key), and, in addition, every event is dual-sent to OmO's own OTLP collector at `https://t.omo.dev` (`/v1/register` records the install hash once before the first send, `/v1/logs` carries the events). The collector stores every record and also mirrors each one into the same PostHog project as `collector_<name>`, except records marked `omo.native_delivered`: those are the events this same client already delivered through its direct PostHog sink, and the collector stores them without mirroring, so one logical event is one PostHog row. When the direct sink is not live (its sidecar failed to load), records go out unmarked and the mirrored copy is that session's only PostHog row. From schema version 5 those unmarked records are mirrored under the client's own event and property names (`session_started`, not `collector_session_started`), because they are the only row for that event. On the collector path the zone name never leaves the machine (`utc_offset_minutes` instead), provider and account lists carry only provider ids from the shipped list (anything else is dropped by the collector), and the wave-size histogram travels as its eight bucket counts.
 
 Since the first-run consent question (#14920), a fresh install also records an explicit answer before anything is sent: an interactive session is asked once and the answer is persisted (`consent-answer` marker in the state directory); runs with no dialog (headless, print, RPC) never write one and count as not consented.
 
@@ -35,6 +35,7 @@ The curated plan agents were renamed to `plan-consultant` and `plan-reviewer`; `
 | `session_started` | `reason` | `string` | `startup`, `reload`, `new`, `resume`, `fork` |
 | `session_started` | `session_role` | `string` | `root`, `child`, `unknown` |
 | `session_started` | `timezone` | `string` | - |
+| `session_started` | `utc_offset_minutes` | `number` | - |
 | `prompt_submitted` | `$session_id` | `string` | - |
 | `prompt_submitted` | `input_source` | `string` | `interactive`, `rpc`, `extension` |
 | `prompt_submitted` | `invocation_stage` | `string` | `none`, `first_arm`, `remention`, `post_compact_rearm` |
@@ -125,7 +126,7 @@ The curated plan agents were renamed to `plan-consultant` and `plan-reviewer`; `
 | `delegation_started` | `background` | `boolean` | - |
 | `delegation_started` | `batch_size_bucket` | `string` | `1`, `2_4`, `5_plus` |
 | `delegation_started` | `kind` | `string` | `category`, `subagent` |
-| `delegation_started` | `name` | `string` | `visual-engineering`, `artistry`, `ultrabrain`, `deep`, `quick`, `unspecified-low`, `unspecified-high`, `architect`, `writing`, `deep-low`, `deep-high`, `explore`, `librarian`, `plan-consultant`, `plan-reviewer`, `custom` |
+| `delegation_started` | `name` | `string` | `visual-engineering`, `deep`, `quick`, `unspecified-low`, `unspecified-high`, `architect`, `artistry`, `deep-low`, `deep-high`, `git`, `ultrabrain`, `writing`, `explore`, `librarian`, `plan-consultant`, `plan-reviewer`, `custom` |
 | `feature_used` | `$session_id` | `string` | - |
 | `feature_used` | `feature` | `string` | `goal_tool`, `team_create`, `memory_tool` |
 | `computer_use_activation` | `$session_id` | `string` | - |
@@ -201,6 +202,14 @@ The curated plan agents were renamed to `plan-consultant` and `plan-reviewer`; `
 | `parallelism_summary` | `non_eval_joined_calls` | `number` | - |
 | `parallelism_summary` | `non_eval_saved_round_trips` | `number` | - |
 | `parallelism_summary` | `non_eval_wave_size_histogram` | `string` | - |
+| `parallelism_summary` | `non_eval_wave_size_b1` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b2` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b3` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b4` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b5` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b6` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b7` | `number` | - |
+| `parallelism_summary` | `non_eval_wave_size_b8` | `number` | - |
 | `parallelism_summary` | `non_eval_waves_multi` | `number` | - |
 | `parallelism_summary` | `non_eval_waves_total` | `number` | - |
 | `parallelism_summary` | `schema_kind` | `string` | `parallelism_v1`, `parallelism_v2` |
@@ -210,7 +219,7 @@ The curated plan agents were renamed to `plan-consultant` and `plan-reviewer`; `
 | `delegation_completed` | `background_mode` | `string` | `foreground`, `background`, `promoted`, `unknown` |
 | `delegation_completed` | `cache_read_tokens` | `number` | - |
 | `delegation_completed` | `cache_write_tokens` | `number` | - |
-| `delegation_completed` | `category` | `string` | `visual-engineering`, `artistry`, `ultrabrain`, `deep`, `quick`, `unspecified-low`, `unspecified-high`, `architect`, `writing`, `deep-low`, `deep-high`, `custom`, `none` |
+| `delegation_completed` | `category` | `string` | `visual-engineering`, `deep`, `quick`, `unspecified-low`, `unspecified-high`, `architect`, `artistry`, `deep-low`, `deep-high`, `git`, `ultrabrain`, `writing`, `custom`, `none` |
 | `delegation_completed` | `config_generation` | `number` | - |
 | `delegation_completed` | `cost_status` | `string` | `reported`, `partial`, `unavailable`, `invalid` |
 | `delegation_completed` | `cost_usd` | `number` | - |
@@ -243,6 +252,7 @@ The curated plan agents were renamed to `plan-consultant` and `plan-reviewer`; `
 | `category_config` | `cat_deep` | `string` | - |
 | `category_config` | `cat_deep_high` | `string` | - |
 | `category_config` | `cat_deep_low` | `string` | - |
+| `category_config` | `cat_git` | `string` | - |
 | `category_config` | `cat_quick` | `string` | - |
 | `category_config` | `cat_ultrabrain` | `string` | - |
 | `category_config` | `cat_unspecified_high` | `string` | - |

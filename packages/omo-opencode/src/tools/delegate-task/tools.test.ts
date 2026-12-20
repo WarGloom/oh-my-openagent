@@ -5425,15 +5425,15 @@ describe("buildSyncPromptTools (issue #5182)", () => {
     // #then session tools include user's grep:false and glob:false denials
     const storedTools = getSessionTools(sessionID)
     expect(storedTools).toBeDefined()
-    expect(storedTools!.grep).toBe(false)
-    expect(storedTools!.glob).toBe(false)
+    expect(storedTools?.grep).toBe(false)
+    expect(storedTools?.glob).toBe(false)
     // hardcoded restriction (task: false for sisyphus-junior) still applies
-    expect(storedTools!.task).toBe(false)
+    expect(storedTools?.task).toBe(false)
     // unconditionally allowed tools remain unchanged
-    expect(storedTools!.call_omo_agent).toBe(true)
-    expect(storedTools!.question).toBe(false)
+    expect(storedTools?.call_omo_agent).toBe(true)
+    expect(storedTools?.question).toBe(false)
     // buildSyncPromptTools only processes denials, not allows,
     // so read:true from tools config does not appear in the result
-    expect(storedTools!.read).toBeUndefined()
+    expect(storedTools?.read).toBeUndefined()
   })
 })

@@ -138,6 +138,7 @@ A detached worker finishes the install in the background (the `sg` download is t
 |---|---|---|
 | `omo-agent-toolkit` absent | The top-level `omo-agent-toolkit` command was not linked because the installed payload is old or incomplete and lacks the root CLI runtime. Current marketplace payloads ship `dist/cli/index.js` plus `dist/cli-node/index.js`, so this should not appear on a fresh marketplace install. Component CLIs still link normally. | Upgrade or reinstall the marketplace plugin, then start a new Codex session so bootstrap relinks bins. Verify with `npx lazycodex-ai doctor`; use `npx lazycodex-ai <command>` only as a temporary workaround. |
 | `sg` pending / offline | The ast-grep provisioning entry appears in the degraded list and the `ast-grep` skill cannot find `sg` yet — the first download is still running, or it failed while offline. | Start another session (bootstrap retries automatically), or install ast-grep yourself and/or set `OMO_AST_GREP_SG_PATH=/path/to/sg`. Verify with `npx lazycodex-ai doctor`. |
+| `comment-checker` unavailable | `codex plugin add` does not install npm dependencies. An npm install can also leave the optional checker binary unavailable when npm blocks its postinstall script. The first affected edit in each session proceeds with a notice. | Check the LazyCodex install output for blocked install scripts or a checker installation failure. |
 | Proxy limitation | Binary downloads fail behind an HTTP(S) proxy. The logged error says it plainly: the bootstrap downloader "does not tunnel through HTTP(S) proxies in v1; the download was attempted directly." | Run one session on a direct connection, or provide `sg` via `OMO_AST_GREP_SG_PATH`/`PATH`. Verify with `npx lazycodex-ai doctor`. |
 | OpenCode Windows proxy preinstall | OpenCode starts before OMO loads, shows only default agents, or logs `fetch() proxy.url must be a non-empty string` while trying to install `oh-my-openagent@latest`. | Set `HTTP_PROXY`/`HTTPS_PROXY` for the shell that launches OpenCode, then preinstall into OpenCode's Windows config prefix: `npm install oh-my-openagent@latest --prefix "%APPDATA%\\opencode"`. Restart OpenCode and run `bunx oh-my-openagent doctor --json`. |
 
@@ -182,7 +183,9 @@ is adopted once into `~/.omo/agent` (marker `.adopted-from-omo-flat`; sessions, 
 are not copied). If neither branded layout exists, the engine falls back to `~/.senpi/agent`
 without copying it, so an older standalone install keeps working. Set `OMO_CODING_AGENT_DIR` to
 override the location; the legacy `SENPI_*` and `PI_*` variables are still read when the `OMO_*`
-one is unset.
+one is unset. To move everything omo keeps under `~/.omo` (runtime, agent dir, config, account and
+device-service state, caches), for example in an app that bundles its own omo, set `OMO_HOME=<dir>` or
+pass `--omo-home <dir>`; see [the omo home](../reference/omo-home.md).
 
 **Older machines: the global `omo` name is already taken.** oh-my-openagent/oh-my-opencode 4.19.4 and earlier ship their own global `omo` command. A raw `npm i -g omo-ai` on such a machine fails with EEXIST, and a raw `bun add -g --trust omo-ai` succeeds while the old command keeps winning on PATH, so `omo --version` still prints `4.19.4`. `bunx oh-my-openagent install --platform=native` (`npx` without bun) handles it: it removes that one stale `omo` entry (the old package and its other commands stay), installs `omo-ai`, and then verifies `omo --version`. If another `omo` still shadows it, the installer prints the exact `export PATH=...` line to fix the order. When you later remove the old package: `bun remove -g oh-my-openagent` leaves omo-ai's `omo` alone, but `npm uninstall -g oh-my-openagent` deletes every bin name the old package declared, including the `omo` that npm-installed omo-ai now owns, so run `npm i -g omo-ai` again right after it.
 
@@ -269,7 +272,7 @@ Map their answer to:
    - **no** → `--claude=no`
 
 2. **Do you have an OpenAI/ChatGPT Plus Subscription?**
-   - **yes** → `--openai=yes` (enables OpenAI routes; the `ultrabrain` (max) and `deep` (medium) categories run GPT-6.3 Astra, the `quick` category starts on GPT-6 Luna Fast (low), and the Plan Reviewer starts on GPT-6.3 Astra (xhigh))
+   - **yes** → `--openai=yes` (enables OpenAI routes; the `deep` (medium) category runs GPT-6.3 Astra, the `quick` category starts on GPT-6 Luna Fast (low), and the Plan Reviewer starts on GPT-6.3 Astra (xhigh))
    - **no** → `--openai=no` (default)
 
 3. **Will you integrate Gemini models?**
@@ -633,7 +636,7 @@ Not all models behave the same way. Understanding "similar" families helps you m
 
 | Model             | Provider(s)                      | Notes                                                                                                       |
 | ----------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **GPT-6.3 Astra** | openai, chatgpt-subscription, opencode | Default for the Plan Reviewer (xhigh), `ultrabrain` (max), `deep` (medium) and both Obsessive profiles. Native also accepts GPT-6.2 Astra for those categories and profiles. |
+| **GPT-6.3 Astra** | openai, chatgpt-subscription, opencode | Default for the Plan Reviewer (xhigh), `deep` (medium) and both Obsessive profiles. Native also accepts GPT-6.2 Astra for those categories and profiles. |
 | **GPT-6 Astra**   | openai, chatgpt-subscription, github-copilot, opencode | The previous flagship. No builtin chain or profile runs it anymore, so you get it only by naming it in `omo.json`. GitHub Copilot doesn't serve 6.2, so Copilot-only setups reach the plan reviewer through its Claude rung instead. `gpt-6-astra-fast` is the Fast-mode variant. |
 | **GPT-6 Sol**     | openai, chatgpt-subscription, github-copilot, opencode | The GPT-6 workhorse tier and the default for Hephaestus (medium), with GPT-5.6 Sol kept as its fallback rung. Accepts reasoning effort `none` through `max`, no temperature, 1.05M context. `gpt-6-sol-fast` is the Fast-mode variant. |
 | **GPT-6.2 Sol**   | openai, chatgpt-subscription | The `unspecified-low` GPT rung (medium). Its Fast tier is the first Sol rung on the Obsessive · Normal model profile, with plain GPT-6.2 Sol right behind it. Accepts reasoning effort `low` through `max` (no `none` or `minimal`), no temperature. |
@@ -681,7 +684,7 @@ Not all models behave the same way. Understanding "similar" families helps you m
 
 `explore` and `librarian` trade intelligence for speed. Don't "upgrade" them to Opus; it wastes money without improving results.
 
-**Categories** route execution work to the category worker, a fresh worker session configured by the category's model and skills. `task(category: "architect")` is the architect consult lane for architecture and debugging questions; `deep`, `ultrabrain`, `quick`, `unspecified-low`, `unspecified-high`, `visual-engineering`, `artistry`, and `writing` cover the rest. Their chains live in `packages/senpi-task/src/category/fallback-chains.ts` and are summarized in [Agent Model Matching](./agent-model-matching.md).
+**Categories** route execution work to the category worker, a fresh worker session configured by the category's model and skills. `task(category: "architect")` is the architect consult lane for architecture and debugging questions; `deep`, `quick`, `unspecified-low`, `unspecified-high`, `visual-engineering`, and `unspecified-low` cover the rest. Their chains live in `packages/senpi-task/src/category/fallback-chains.ts` and are summarized in [Agent Model Matching](./agent-model-matching.md).
 
 #### Why different models need different prompts
 

@@ -108,6 +108,8 @@ export interface BackgroundTask {
   parentTools?: Record<string, boolean>
   skillContent?: string
   sessionPermission?: SessionPermissionRule[]
+  /** Output timestamp that belongs to the current resumed run. */
+  runOutputSince?: number
   /** Immutable copy of category/user tool permissions from launch time. */
   userPermission?: BackgroundTaskUserPermission
   /** Marks if the task was launched from an unstable agent/category */

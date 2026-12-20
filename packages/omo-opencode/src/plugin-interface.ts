@@ -1,5 +1,6 @@
 import type { PluginContext, PluginInterface, ToolsRecord } from "./plugin/types"
 import type { OhMyOpenCodeConfig } from "./config"
+import { isRecord } from "@oh-my-opencode/utils"
 
 import { applyAgentVariant } from "./shared/agent-variant"
 import { getSessionPromptParams } from "./shared/session-prompt-params-state"
@@ -75,7 +76,7 @@ export function createPluginInterface(args: {
       const chatParamsInput = input as {
         sessionID?: unknown
         agent?: string | { name?: string }
-        model?: { providerID?: unknown; modelID?: unknown; id?: unknown }
+        model?: { providerID?: unknown; modelID?: unknown; id?: unknown; capabilities?: unknown }
         message?: { variant?: string }
       }
       const agentName = typeof chatParamsInput.agent === "string" ? chatParamsInput.agent : chatParamsInput.agent?.name
@@ -94,7 +95,11 @@ export function createPluginInterface(args: {
       }
       const reasoningResolved = sessionID ? getSessionPromptParams(sessionID)?.reasoningResolved === true : false
       if (!reasoningResolved && chatParamsInput.message && typeof providerID === "string" && modelID !== undefined) {
-        applyAgentVariant(pluginConfig, agentName, chatParamsInput.message, { providerID, modelID })
+        applyAgentVariant(pluginConfig, agentName, chatParamsInput.message, {
+          providerID,
+          modelID,
+          runtimeModel: isRecord(chatParamsInput.model?.capabilities) ? chatParamsInput.model : undefined,
+        })
       }
       const handler = createChatParamsHandler({
         client: ctx.client,

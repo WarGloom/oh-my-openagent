@@ -66,7 +66,8 @@ Session ID: ${task.sessionId}
     return timeA.localeCompare(timeB)
   })
 
-  const lastAssistantMessage = sortedMessages.findLast((message) => message.info?.role === "assistant")
+  const newMessages = consumeNewMessages(task.sessionId, sortedMessages)
+  const lastAssistantMessage = newMessages.findLast((message) => message.info?.role === "assistant")
   const sessionError = lastAssistantMessage?.info?.error
     ? extractErrorMessage(lastAssistantMessage.info.error)
     : undefined
@@ -83,7 +84,6 @@ Session ID: ${task.sessionId}
 Session error: ${sessionError}`
   }
 
-  const newMessages = consumeNewMessages(task.sessionId, sortedMessages)
   if (newMessages.length === 0) {
     const duration = formatDuration(task.startedAt ?? new Date(), task.completedAt)
     return `Task Result

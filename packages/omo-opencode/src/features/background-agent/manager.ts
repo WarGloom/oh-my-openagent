@@ -297,6 +297,7 @@ type SessionPartWithContent = {
 type SessionOutputClassificationContext = {
   readonly sessionStatusType?: string
   readonly fallbackDispatchedAt?: number
+  readonly outputSince?: number
 }
 
 type SessionMessageTime = {
@@ -2548,6 +2549,7 @@ export class BackgroundManager {
     // Reset startedAt on resume to prevent immediate completion
     // The MIN_IDLE_TIME_MS check uses startedAt, so resumed tasks need fresh timing
     existingTask.startedAt = new Date()
+    existingTask.runOutputSince = existingTask.startedAt.getTime()
     this.taskHistory.record(input.parentSessionId, {
       id: existingTask.id,
       sessionID: existingTask.sessionId,
@@ -3036,8 +3038,8 @@ export class BackgroundManager {
           return resolved?.isCurrent ? resolved.task : undefined
         },
         idleDeferralTimers: this.idleDeferralTimers,
-        classifySessionOutput: (id, fallbackDispatchedAt) =>
-          this.classifySessionOutput(id, { sessionStatusType: "idle", fallbackDispatchedAt }),
+        classifySessionOutput: (id, fallbackDispatchedAt, outputSince) =>
+          this.classifySessionOutput(id, { sessionStatusType: "idle", fallbackDispatchedAt, outputSince }),
         checkSessionTodos: (id) => this.checkSessionTodos(id),
         tryCompleteTask: (task, source) => this.tryCompleteTask(task, source),
         tryFallbackForNoOutputIdle: (task, source) => this.tryNoOutputIdleFallback(task, source),
@@ -3676,9 +3678,15 @@ export class BackgroundManager {
 
       const messages = normalizeSDKResponse(response, EMPTY_SESSION_MESSAGES, { preferResponseOnMissingData: true })
 
+      const outputSince = context.outputSince
+      const currentRunMessages =
+        outputSince === undefined
+          ? messages
+          : messages.filter((message) => (getSessionMessageCreated(message) ?? 0) >= outputSince)
+
       const fallbackDispatchedAt = context.fallbackDispatchedAt
       if (fallbackDispatchedAt !== undefined) {
-        const hasAttributableOutput = messages.some((message) => {
+        const hasAttributableOutput = currentRunMessages.some((message) => {
           const role = getSessionMessageRole(message)
           return (
             (role === "assistant" || role === "tool") &&
@@ -3693,8 +3701,8 @@ export class BackgroundManager {
         }
       }
 
-      const latestAssistantMessage = getLatestAssistantMessage(messages)
-      const latestMessage = messages.at(-1)
+      const latestAssistantMessage = getLatestAssistantMessage(currentRunMessages)
+      const latestMessage = currentRunMessages.at(-1)
       if (
         latestAssistantMessage &&
         (latestAssistantMessage.info?.error ?? latestAssistantMessage.error) !== undefined &&
@@ -3723,14 +3731,14 @@ export class BackgroundManager {
       }
 
       // Check for at least one assistant or tool message
-      const hasAssistantOrToolMessage = messages.some((message) => {
+      const hasAssistantOrToolMessage = currentRunMessages.some((message) => {
         const role = getSessionMessageRole(message)
         return role === "assistant" || role === "tool"
       })
 
       if (!hasAssistantOrToolMessage) {
         log("[background-agent] No assistant/tool messages found in session:", sessionID)
-        return this.observedOutputSessions.has(sessionID) ? "ready" : "no-output"
+        return outputSince === undefined && this.observedOutputSessions.has(sessionID) ? "ready" : "no-output"
       }
 
       // OpenCode API uses different part types than Anthropic's API:
@@ -3738,7 +3746,7 @@ export class BackgroundManager {
       // - "tool" with .state.output property (tool call results)
       // - "text" with .text property (final text output)
       // - "step-start"/"step-finish" (metadata, no content)
-      const hasContent = messages.some((m) => {
+      const hasContent = currentRunMessages.some((m) => {
         const role = getSessionMessageRole(m)
         if (role !== "assistant" && role !== "tool") return false
         return sessionMessageHasMeaningfulOutput(m)
@@ -3746,7 +3754,7 @@ export class BackgroundManager {
 
       if (!hasContent) {
         log("[background-agent] Messages exist but no content found in session:", sessionID)
-        return this.observedOutputSessions.has(sessionID) ? "ready" : "no-output"
+        return outputSince === undefined && this.observedOutputSessions.has(sessionID) ? "ready" : "no-output"
       }
 
       this.markSessionOutputObserved(sessionID)
@@ -4770,6 +4778,7 @@ export class BackgroundManager {
           const sessionOutput = await this.classifySessionOutput(sessionID, {
             sessionStatusType: sessionStatus?.type,
             fallbackDispatchedAt: task.fallbackDispatchedAt,
+            outputSince: task.runOutputSince,
           })
           if (this.preserveSessionsOnShutdown && this.shutdownTriggered) return
           if (task.fallbackDispatchGeneration !== fallbackDispatchGeneration) continue

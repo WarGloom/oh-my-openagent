@@ -10,7 +10,11 @@ export function handleSessionIdleBackgroundEvent(args: {
   properties: Record<string, unknown>
   findBySession: (sessionID: string) => BackgroundTask | undefined
   idleDeferralTimers: Map<string, ReturnType<typeof setTimeout>>
-  classifySessionOutput: (sessionID: string, fallbackDispatchedAt?: number) => Promise<SessionOutputClassification>
+  classifySessionOutput: (
+    sessionID: string,
+    fallbackDispatchedAt?: number,
+    outputSince?: number,
+  ) => Promise<SessionOutputClassification>
   checkSessionTodos: (sessionID: string) => Promise<boolean>
   tryCompleteTask: (task: BackgroundTask, source: string) => Promise<boolean>
   tryFallbackForNoOutputIdle?: (task: BackgroundTask, source: string) => Promise<boolean>
@@ -59,7 +63,7 @@ export function handleSessionIdleBackgroundEvent(args: {
   }
 
   const fallbackDispatchGeneration = task.fallbackDispatchGeneration
-  classifySessionOutput(sessionID, task.fallbackDispatchedAt)
+  classifySessionOutput(sessionID, task.fallbackDispatchedAt, task.runOutputSince)
     .then(async (sessionOutput) => {
       if (task.fallbackDispatchGeneration !== fallbackDispatchGeneration) return
       if (task.status !== "running") {
