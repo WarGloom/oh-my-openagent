@@ -89,6 +89,8 @@ describe("createSessionNamespace", () => {
 
     it.each([
       { current: opus, switches: true },
+      { current: { providerID: "openai", id: "sol" }, switches: true },
+      { current: { providerID: "openai", id: "sol", variant: "default" }, switches: true },
       { current: { providerID: "openai", id: "sol", variant: "xhigh" }, switches: false },
     ])("restores checkpoint configuration without a pending prompt from $current.id", async ({ current, switches }) => {
       const configured = { providerID: "openai", id: "sol", variant: "medium" }

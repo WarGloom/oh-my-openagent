@@ -90,12 +90,15 @@ async function switchIfNeeded(
     body.model &&
     current.model?.providerID === body.model.providerID &&
     current.model.id === body.model.modelID
-  const keepCurrentModel = sameModelID && body.variant === undefined
+  const recoveryVariant = checkpointRecovery ? body.model?.variant : undefined
+  const keepCurrentModel =
+    sameModelID &&
+    body.variant === undefined &&
+    (recoveryVariant === undefined || (current.model?.variant ?? "default") !== "default")
   if (keepCurrentModel && agent === current.agent) return
   if (agent !== undefined && agent !== current.agent) await context.session.switchAgent({ sessionID, agent })
   // A restored agent's model default must not replace the child's current effort.
   if (checkpointRecovery && keepCurrentModel) return
-  const recoveryVariant = checkpointRecovery ? body.model?.variant : undefined
   const config = recoveryVariant === undefined ? body : { ...body, variant: body.variant ?? recoveryVariant }
   const target = await targetModel(context, config, current.model, agent)
   if (target !== undefined && !sameModel(target, current.model))
