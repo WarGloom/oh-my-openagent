@@ -87,7 +87,11 @@ function createFakeInjector(): FakeInjector {
 }
 
 function createManagerHarness(
-  opts: { maxMonitorsPerSession?: number; isBackgroundSession?: (sessionId: string) => boolean } = {},
+  opts: {
+    maxMonitorsPerSession?: number
+    isBackgroundSession?: (sessionId: string) => boolean
+    getSessionParent?: (sessionId: string) => Promise<string | undefined>
+  } = {},
 ) {
   const killCallsByCommand = new Map<string, string[]>()
   const injectorsByMonitorId = new Map<string, FakeInjector>()
@@ -112,6 +116,7 @@ function createManagerHarness(
         return () => `mon_test${nextId++}`
       })(),
       isBackgroundSession: opts.isBackgroundSession,
+      getSessionParent: opts.getSessionParent,
       spawnMonitoredProcess(input) {
         spawnCalls.push(input.command)
         const killCalls: string[] = []
@@ -390,21 +395,48 @@ describe("MonitorManager", () => {
       const rejectedStart = manager.start({ command: "should-not-run", parentSessionId: "bg-session" })
 
       // then
-      await expectRejectsWithMessage(rejectedStart, "primary session")
+      await expectRejectsWithMessage(rejectedStart, "background session")
       expect(spawnCalls).toEqual([])
     })
 
-    test("#when a session is tracked as a subagent #then start rejects by default", async () => {
+  })
+
+  describe("#given a monitor started by a child session", () => {
+    test("#when parent and child access it #then the parent owns delivery and capacity while the child keeps private access", async () => {
       // given
-      const { manager, spawnCalls } = createManagerHarness()
-      subagentSessions.add("subagent-session")
+      const sessionParents = new Map([
+        ["child", "parent"],
+        ["sibling", "parent"],
+      ])
+      const { manager, spawnCalls } = createManagerHarness({
+        maxMonitorsPerSession: 2,
+        getSessionParent: async (sessionId) => sessionParents.get(sessionId),
+      })
+      subagentSessions.add("child")
+      subagentSessions.add("sibling")
+      const childRecord = await startMonitor(manager, "child-command", "child")
+      const siblingRecord = await startMonitor(manager, "sibling-command", "sibling")
 
       // when
-      const rejectedStart = manager.start({ command: "should-not-run", parentSessionId: "subagent-session" })
+      const visibleToParent = manager.list("parent")
+      const visibleToChild = manager.list("child")
+      const visibleToSibling = manager.list("sibling")
+      manager.handleEvent({ type: "session.idle", sessionId: "parent" })
+      await drainMicrotasks()
+      const parentCapacity = manager.start({ command: "parent-capacity", parentSessionId: "parent" })
+      await expect(parentCapacity).rejects.toMatchObject({
+        name: "MonitorCapacityError",
+        activeCount: 2,
+        limit: 2,
+      } satisfies Partial<MonitorCapacityError>)
 
       // then
-      await expectRejectsWithMessage(rejectedStart, "primary session")
-      expect(spawnCalls).toEqual([])
+      expect(visibleToParent.map((monitor) => monitor.id)).toEqual([childRecord.id, siblingRecord.id])
+      expect(visibleToChild.map((monitor) => monitor.id)).toEqual([childRecord.id])
+      expect(visibleToSibling.map((monitor) => monitor.id)).toEqual([siblingRecord.id])
+      expect(manager.list("other")).toEqual([])
+      expect(manager.getActiveMonitorCounts().get("parent")).toBe(2)
+      expect(spawnCalls).toEqual(["child-command", "sibling-command"])
     })
   })
 

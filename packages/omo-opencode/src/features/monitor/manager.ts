@@ -1,4 +1,3 @@
-import { subagentSessions } from "../claude-code-session-state"
 import { registerManagerForCleanup, unregisterManagerForCleanup } from "../background-agent/process-cleanup"
 import { log } from "../../shared"
 import type { SchedulerDeps, TimerHandle } from "./batcher"
@@ -68,11 +67,8 @@ export class MonitorManager implements MonitorManagerContract {
 
   async start(opts: MonitorStartOpts): Promise<MonitorRecord> {
     if (this.isBackgroundSession(opts.parentSessionId)) {
-      throw new Error("monitor_start is only available from a primary session")
+      throw new Error("monitor_start is not available from a background session")
     }
-
-    const env = this.options.environment ? await this.options.environment(opts.parentSessionId) : undefined
-    this.assertSessionCapacity(opts.parentSessionId)
 
     const id = this.createId()
     const filterResult = createMonitorFilter(opts.matchPattern, {
@@ -81,6 +77,13 @@ export class MonitorManager implements MonitorManagerContract {
     if (!filterResult.filter) {
       throw new Error(`monitor_start match_pattern rejected: ${filterResult.error ?? "invalid pattern"}`)
     }
+
+    const trustedParent = this.options.deps?.getSessionParent
+      ? await this.options.deps.getSessionParent(opts.parentSessionId)
+      : undefined
+    const ownerSessionId = trustedParent ?? opts.parentSessionId
+    const env = this.options.environment ? await this.options.environment(opts.parentSessionId) : undefined
+    this.assertSessionCapacity(ownerSessionId)
 
     const monitoredProcess = spawnMonitorProcess(this.options.deps, {
       command: opts.command,
@@ -100,7 +103,7 @@ export class MonitorManager implements MonitorManagerContract {
       command: opts.command,
       label: opts.label ?? id,
       mode: opts.mode ?? "idle",
-      parentSessionId: opts.parentSessionId,
+      parentSessionId: ownerSessionId,
       startedAt: new Date(this.scheduler.now()),
       status: "running",
       counters: ring.getCounters(),
@@ -112,6 +115,7 @@ export class MonitorManager implements MonitorManagerContract {
       (this.defaultInjector ??= createMonitorInjector({ ...this.options, config: this.config }, scheduleFlush))
     const state = createMonitorState({
       record,
+      initiatorSessionId: opts.parentSessionId,
       monitoredProcess,
       filter: filterResult.filter,
       ring,
@@ -171,15 +175,9 @@ export class MonitorManager implements MonitorManagerContract {
   }
 
   list(sessionId: string): MonitorRecord[] {
-    const ids = this.monitorsByParentSession.get(sessionId)
-    if (!ids) {
-      return []
-    }
-
-    return [...ids]
-      .map((id) => this.monitors.get(id)?.record)
-      .filter((record): record is MonitorRecord => record !== undefined)
-      .map((record) => ({ ...record }))
+    return [...this.monitors.values()]
+      .filter((state) => this.canAccess(state, sessionId))
+      .map(({ record }) => ({ ...record }))
   }
 
   getActiveMonitorCounts(): ReadonlyMap<string, number> {
@@ -222,7 +220,7 @@ export class MonitorManager implements MonitorManagerContract {
 
   getOutput(id: MonitorId, opts: MonitorOutputQuery, ownerSessionId?: string): MonitorOutputResult {
     const state = this.monitors.get(id)
-    if (!state || (ownerSessionId !== undefined && state.record.parentSessionId !== ownerSessionId)) {
+    if (!state || (ownerSessionId !== undefined && !this.canAccess(state, ownerSessionId))) {
       return { lines: [], counters: createEmptyCounters() }
     }
 
@@ -316,11 +314,7 @@ export class MonitorManager implements MonitorManagerContract {
   }
 
   private isBackgroundSession(sessionId: string): boolean {
-    if (this.options.deps?.isBackgroundSession?.(sessionId)) {
-      return true
-    }
-
-    return subagentSessions.has(sessionId)
+    return this.options.deps?.isBackgroundSession?.(sessionId) ?? false
   }
 
   private isTerminalStatus(status: MonitorStatus): boolean {
@@ -335,14 +329,15 @@ export class MonitorManager implements MonitorManagerContract {
       return
     }
     state.injector.discardMonitor?.(id)
-    const ids = this.monitorsByParentSession.get(state.record.parentSessionId)
-    this.notifyVisibleChange(state.record.parentSessionId)
+    const sessionId = state.record.parentSessionId
+    const ids = this.monitorsByParentSession.get(sessionId)
+    this.notifyVisibleChange(sessionId)
     if (!ids) {
       return
     }
     ids.delete(id)
     if (ids.size === 0) {
-      this.monitorsByParentSession.delete(state.record.parentSessionId)
+      this.monitorsByParentSession.delete(sessionId)
     }
   }
 
@@ -378,6 +373,10 @@ export class MonitorManager implements MonitorManagerContract {
         this.logger("[monitor] Failed to flush monitor output on session idle", { sessionId, monitorId: id, error })
       })
     }
+  }
+
+  private canAccess(state: InternalMonitorState, sessionId: string): boolean {
+    return state.record.parentSessionId === sessionId || state.initiatorSessionId === sessionId
   }
 }
 

@@ -27,6 +27,7 @@ import type { MonitorRecord, OutputBatch } from "./types"
 
 interface MonitorStateFactoryInput {
   record: MonitorRecord
+  initiatorSessionId: string
   monitoredProcess: MonitoredProcess
   filter: MonitorFilter
   ring: MonitorRingBuffer
@@ -37,7 +38,7 @@ interface MonitorStateFactoryInput {
 }
 
 export function createMonitorState(input: MonitorStateFactoryInput): InternalMonitorState {
-  const { record, monitoredProcess, filter, ring, batcher, injector, config, logger } = input
+  const { record, initiatorSessionId, monitoredProcess, filter, ring, batcher, injector, config, logger } = input
 
   const pipeline = createMonitorPipeline(
     {
@@ -58,6 +59,7 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
 
   const state: InternalMonitorState = {
     record,
+    initiatorSessionId,
     process: monitoredProcess,
     ring,
     batcher,

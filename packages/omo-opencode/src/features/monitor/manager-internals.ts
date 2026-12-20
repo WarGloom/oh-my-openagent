@@ -27,6 +27,7 @@ export interface MonitorInjector {
 
 export interface InternalMonitorState {
   record: MonitorRecord
+  initiatorSessionId: string
   process: MonitoredProcess
   ring: MonitorRingBuffer
   batcher: MonitorBatcher
@@ -38,6 +39,7 @@ export interface InternalMonitorState {
 export interface MonitorManagerDeps {
   randomId?: () => MonitorId
   isBackgroundSession?: (sessionId: string) => boolean
+  getSessionParent?: (sessionId: string) => Promise<string | undefined>
   spawnMonitoredProcess?: typeof spawnMonitoredProcess
   createInjector?: (
     record: MonitorRecord,

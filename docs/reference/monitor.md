@@ -63,7 +63,9 @@ If OpenCode's Bash permission gate is available to the plugin, Monitor asks that
 
 ### `monitor_start`
 
-Starts a non-interactive background command owned by the current primary session.
+Starts a non-interactive background command. Subagent sessions are allowed.
+
+When a subagent starts a monitor, the direct parent owns delivery, retention, cleanup, and capacity. The initiating subagent can also list, stop, and read only that monitor. The relationship comes from the host session record. Callers cannot supply another session as an access target.
 
 Arguments:
 
@@ -80,7 +82,7 @@ When the active monitor cap is reached, `monitor_start` reports the current acti
 
 ### `monitor_stop`
 
-Stops a monitor owned by the current session.
+Stops a monitor owned by the current session or by one of its direct child sessions.
 
 Arguments:
 
@@ -92,7 +94,7 @@ Stopping sends `SIGTERM` to the spawned process group. If it has not exited afte
 
 ### `monitor_list`
 
-Lists monitors owned by the current session. Raw commands are not included in the result.
+Lists monitors owned by the current session and monitors started by its direct child sessions. Raw commands are not included in the result.
 
 Arguments:
 
@@ -104,7 +106,7 @@ The result includes IDs, labels, modes, start times, statuses, and counters for 
 
 ### `monitor_output`
 
-Reads retained output from a monitor owned by the current session.
+Reads retained output from a monitor owned by the current session or by one of its direct child sessions.
 
 Arguments:
 
@@ -115,7 +117,7 @@ Arguments:
 | `since_sequence` | no | number | Return only lines with sequence numbers greater than this value. |
 | `limit` | no | number | Maximum retained lines to return. |
 
-Unknown monitor IDs and monitors owned by another session return a `not_found` result instead of throwing.
+Unknown monitor IDs and monitors outside the current session or its direct child sessions return a `not_found` result instead of throwing.
 
 A successful read acknowledges only the lines it returns. It does not remove them from the ring. If the monitor has ended, the result also includes its terminal status and any exit or timeout details. A read made before exit does not acknowledge a later terminal status.
 
@@ -180,8 +182,8 @@ Monitor is intentionally narrow in this release.
 - No PTY.
 - No interactive commands.
 - No persistence or recovery across plugin reloads. State is in memory only.
-- Primary-session only. Starts from subagent sessions are rejected.
-- No cross-session monitor ownership.
+- A subagent can start a monitor. Its direct parent owns delivery, retention, cleanup, and capacity.
+- The initiating subagent keeps access to monitors it started. It cannot access sibling monitors.
 - No auto-restart.
 - No file-watch abstraction.
 - No CI parser.

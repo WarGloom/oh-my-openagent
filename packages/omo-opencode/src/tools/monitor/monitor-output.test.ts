@@ -29,6 +29,7 @@ const BASE_COUNTERS: MonitorCounters = {
 type GetOutputCall = {
   id: string
   opts: MonitorOutputQuery
+  ownerSessionId: string
 }
 
 type MonitorOutputToolResult = MonitorOutputResult & {
@@ -80,8 +81,9 @@ function createFakeManager(records: MonitorRecord[], lines: OutputLine[]): Monit
     stop: (_id: string) => Promise.resolve(),
     list: (sessionId: string) => records.filter((record) => record.parentSessionId === sessionId),
     get: (id: string) => records.find((record) => record.id === id),
-    getOutput: (id: string, opts: MonitorOutputQuery): MonitorOutputResult => {
-      calls.push({ id, opts })
+    getOutput: (id: string, opts: MonitorOutputQuery, ownerSessionId?: string): MonitorOutputResult => {
+      if (ownerSessionId === undefined) throw new Error("owner session is required")
+      calls.push({ id, opts, ownerSessionId })
       const stream = opts.stream ?? "all"
       const streamFilteredLines = stream === "all" ? lines : lines.filter((line) => line.text.startsWith(stream))
       const sinceSequence = opts.since_sequence
@@ -123,7 +125,7 @@ describe("monitor_output tool", () => {
 
     //#then
     expect(result.lines.map((line) => line.text)).toEqual(["unmatched: warning", "unmatched: trace"])
-    expect(manager.calls).toEqual([{ id: "mon_1", opts: { stream: "unmatched" } }])
+    expect(manager.calls).toEqual([{ id: "mon_1", opts: { stream: "unmatched" }, ownerSessionId: CALLING_SESSION_ID }])
   })
 
   test("returns only lines newer than since_sequence", async () => {
@@ -146,7 +148,7 @@ describe("monitor_output tool", () => {
 
     //#then
     expect(result.lines.map((line) => line.seq)).toEqual([6, 7])
-    expect(manager.calls).toEqual([{ id: "mon_2", opts: { stream: "all", since_sequence: 5 } }])
+    expect(manager.calls).toEqual([{ id: "mon_2", opts: { stream: "all", since_sequence: 5 }, ownerSessionId: CALLING_SESSION_ID }])
   })
 
   test("caps returned lines with limit", async () => {
@@ -170,7 +172,7 @@ describe("monitor_output tool", () => {
 
     //#then
     expect(result.lines.map((line) => line.seq)).toEqual([3, 4, 5])
-    expect(manager.calls).toEqual([{ id: "mon_3", opts: { stream: "all", limit: 3 } }])
+    expect(manager.calls).toEqual([{ id: "mon_3", opts: { stream: "all", limit: 3 }, ownerSessionId: CALLING_SESSION_ID }])
   })
 
   test("returns counters with the output lines", async () => {

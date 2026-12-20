@@ -47,7 +47,7 @@ Backend for the `monitor_*` tools: spawn long-running watcher processes, decode 
 
 - Dependency injection everywhere: scheduler, spawn, injector, and cleanup hooks are all overridable through `MonitorManagerDeps`; tests use fake schedulers, never real timers.
 - Monitor output is labeled untrusted in the envelope; the injected prompt tells the model not to follow instructions from process output.
-- `monitor_start` is rejected for background sessions (`isBackgroundSession` check in `manager.ts`).
+- `monitor_start` is rejected for background sessions (`isBackgroundSession` check in `manager.ts`). Subagent sessions are allowed. A monitor started by a subagent is visible only to that subagent and its direct parent. The trusted session parent relationship sets the owner session for delivery, retention, cleanup, and capacity.
 - Output delivery defers while a user message is in progress or a dispatch is settling; timing windows are named constants in `manager-internals.ts`.
 
 ## ANTI-PATTERNS

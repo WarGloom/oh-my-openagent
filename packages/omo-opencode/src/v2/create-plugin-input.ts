@@ -17,6 +17,7 @@ const sessionEnvironments = new WeakMap<
   PluginInput,
   (sessionID: string) => Promise<Readonly<Record<string, string>> | undefined>
 >()
+const sessionParents = new WeakMap<PluginInput, (sessionID: string) => Promise<string | undefined>>()
 const sessionAgentLookups = new WeakMap<PluginInput, (sessionID: string) => Promise<string | null>>()
 const nativeContexts = new WeakMap<PluginInput, V2PluginContext>()
 const dashboardOwners = new WeakMap<V2PluginContext, DashboardOwners>()
@@ -32,6 +33,10 @@ export function getV2DashboardOwners(context: V2PluginContext): DashboardOwners 
 
 export function getV2SessionEnvironment(input: PluginInput) {
   return sessionEnvironments.get(input)
+}
+
+export function getV2SessionParent(input: PluginInput) {
+  return sessionParents.get(input)
 }
 
 /** Current selected agent from native session metadata; never reads the session transcript. */
@@ -96,6 +101,7 @@ export function createPluginInput(
   nativeContexts.set(input, context)
   bindNativeTeamWorktrees(input.client, createNativeTeamWorktrees(context))
   sessionEnvironments.set(input, (sessionID) => context.experimental.session.environment({ sessionID }))
+  sessionParents.set(input, async (sessionID) => (await context.session.get({ sessionID })).parentID)
   // Lowercased like the V1 history resolver (hooks/atlas/session-last-agent.ts); a failed metadata
   // read yields null so the sidebar keeps its session-id fallback instead of loading history.
   sessionAgentLookups.set(input, async (sessionID) => {

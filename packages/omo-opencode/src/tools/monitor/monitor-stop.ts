@@ -20,7 +20,7 @@ export function createMonitorStop(manager: MonitorManager, _ctx?: unknown): Tool
   const formatResult = (result: MonitorStopResult): string => JSON.stringify(result)
 
   return tool({
-    description: "Stop a running monitor owned by the current session.",
+    description: "Stop a running monitor owned by the current session or started by the current session.",
     args: {
       monitor_id: tool.schema.string().describe("Monitor ID to stop"),
     },
@@ -31,7 +31,7 @@ export function createMonitorStop(manager: MonitorManager, _ctx?: unknown): Tool
         return formatResult({ status: "already-stopped", monitor_id: args.monitor_id })
       }
 
-      if (record.parentSessionId !== toolContext.sessionID) {
+      if (!manager.list(toolContext.sessionID).some((monitor) => monitor.id === record.id)) {
         return formatResult({ status: "denied", monitor_id: args.monitor_id })
       }
 

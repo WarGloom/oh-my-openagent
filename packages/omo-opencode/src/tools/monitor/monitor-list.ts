@@ -48,7 +48,7 @@ function formatMonitor(record: MonitorRecord) {
 
 export function createMonitorList(manager: MonitorManager, ctx: MonitorListContext): ToolDefinition {
   return tool({
-    description: `List monitors owned by the current session.
+    description: `List monitors owned by the current session and monitors started by the current session's direct child sessions.
 
 Returns id, label, mode, startedAt, status, exitCode and signal when available, timeout reason and limit when applicable, and counters. Raw commands are never included.`,
     args: {

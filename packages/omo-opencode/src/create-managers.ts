@@ -27,6 +27,7 @@ import {
   getV2BackgroundLifecycle,
   getV2SessionAgentLookup,
   getV2SessionEnvironment,
+  getV2SessionParent,
   isV2PluginInput,
 } from "./v2/create-plugin-input"
 import { bindNativeTeamWorktrees, getNativeTeamWorktrees } from "./v2/native-team-worktrees"
@@ -122,7 +123,13 @@ export function createManagers(args: {
     ? deps.createMonitorManagerFn({
         pluginContext: { client: ctx.client, directory: ctx.directory },
         config: pluginConfig.monitor,
-        ...(isV2PluginInput(ctx) ? { environment: getV2SessionEnvironment(ctx), nativeSteerDelivery: true } : {}),
+        ...(isV2PluginInput(ctx)
+          ? {
+              environment: getV2SessionEnvironment(ctx),
+              nativeSteerDelivery: true,
+              deps: { getSessionParent: getV2SessionParent(ctx) },
+            }
+          : {}),
       })
     : undefined
 

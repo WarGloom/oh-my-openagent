@@ -26,7 +26,7 @@ const EMPTY_COUNTERS: MonitorCounters = {
 
 export function createMonitorOutput(manager: MonitorManager): ToolDefinition {
   return tool({
-    description: `Retrieve retained monitor output for the calling session.
+    description: `Retrieve retained monitor output for the calling session or a monitor it started.
 
 Returns output lines and drop counters, plus terminal status if the monitor ended. Reads acknowledge only the returned lines and status without removing them. Unknown or unauthorized monitor IDs return a not_found result instead of throwing.`,
     args: {
@@ -42,7 +42,7 @@ Returns output lines and drop counters, plus terminal status if the monitor ende
       const ctx = toolContext as MonitorOutputToolContext
       const record = manager.get(args.monitor_id)
 
-      if (!record || record.parentSessionId !== ctx.sessionID) {
+      if (!record || !manager.list(ctx.sessionID).some((monitor) => monitor.id === record.id)) {
         return JSON.stringify(createNotFoundResult())
       }
 
