@@ -2,7 +2,12 @@ import { describe, expect, it, mock } from "bun:test"
 import { createFakePluginContext, type FakeContextOptions } from "../fake-plugin-context"
 import { createSessionTracker } from "../session-tracker"
 import { createSessionNamespace } from "./session-namespace"
-import { createInternalAgentTextPart, withInternalNoReplyMarker } from "@oh-my-opencode/utils/internal-initiator-marker"
+import {
+  createInternalAgentContinuationTextPart,
+  createInternalAgentTextPart,
+  withInternalNoReplyMarker,
+} from "@oh-my-opencode/utils/internal-initiator-marker"
+import { AGENT_RECOVERY_PROMPT } from "../../hooks/compaction-context-injector/constants"
 
 const opus = { providerID: "anthropic", id: "claude-opus" }
 
@@ -81,6 +86,35 @@ describe("createSessionNamespace", () => {
       // then
       expect(fake.sessionCalls).toEqual([
         { kind: "prompt", input: { sessionID: "ses_1", text: part.text, delivery: "steer", resume: false } },
+      ])
+    })
+
+    it("restores checkpointed session configuration without admitting a pending prompt", async () => {
+      const { fake, session } = setup({ sessionInfo: { parentID: "ses_parent", model: opus } })
+      const part = withInternalNoReplyMarker(createInternalAgentContinuationTextPart(AGENT_RECOVERY_PROMPT))
+
+      const result = await session.promptAsync({
+        path: { id: "ses_1" },
+        body: {
+          noReply: true,
+          agent: "worker",
+          model: { providerID: "openai", modelID: "gpt-x" },
+          variant: "high",
+          tools: { task: false },
+          system: "be brief",
+          parts: [part],
+        },
+      })
+
+      expect(result.error).toBeUndefined()
+      expect(await fake.context.storage?.get("session-system/ses_1")).toBe("be brief")
+      expect(fake.sessionCalls).toEqual([
+        { kind: "switchAgent", sessionID: "ses_1", agent: "worker" },
+        { kind: "switchModel", sessionID: "ses_1", model: { providerID: "openai", id: "gpt-x", variant: "high" } },
+        {
+          kind: "update",
+          input: { sessionID: "ses_1", permissions: [{ action: "subagent", resource: "*", effect: "deny" }] },
+        },
       ])
     })
 

@@ -2,7 +2,14 @@ import type { V2ModelRef, V2PluginContext } from "../context-types"
 import { settle } from "./v1-result"
 import { setSessionSystem } from "../session-system"
 import { normalizeAction } from "../config-bridge"
-import { isSyntheticOrInternalOnlyTextParts } from "@oh-my-opencode/utils/internal-initiator-marker"
+import {
+  hasInternalInitiatorMarker,
+  hasInternalNoReplyMarker,
+  isSyntheticOrInternalOnlyTextParts,
+  isTextPartLike,
+  stripInternalInitiatorMarkers,
+} from "@oh-my-opencode/utils/internal-initiator-marker"
+import { AGENT_RECOVERY_PROMPT } from "../../hooks/compaction-context-injector/constants"
 
 type PromptPart = {
   readonly type: string
@@ -137,6 +144,21 @@ export function createPromptAsync(context: V2PluginContext, report: Report) {
         }
       }
       if (body.system !== undefined) await setSessionSystem(context, sessionID, body.system)
+
+      // Checkpoint recovery only restores configuration; a no-reply steer would leave it pending.
+      const [part] = parts
+      if (
+        body.noReply === true &&
+        parts.length === 1 &&
+        part?.synthetic === true &&
+        isTextPartLike(part) &&
+        hasInternalInitiatorMarker(part.text) &&
+        hasInternalNoReplyMarker(part.text) &&
+        stripInternalInitiatorMarkers(part.text) === AGENT_RECOVERY_PROMPT
+      ) {
+        return
+      }
+
       // Plugin notices steer: queued rows promote one per turn and park behind user prompts.
       const internal = files.length === 0 && isSyntheticOrInternalOnlyTextParts(textParts)
       const input = {
