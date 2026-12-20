@@ -10,6 +10,16 @@ import {
 import { AGENT_RECOVERY_PROMPT } from "../../hooks/compaction-context-injector/constants"
 
 const opus = { providerID: "anthropic", id: "claude-opus" }
+const sol = {
+  id: "sol",
+  modelID: "sol",
+  providerID: "openai",
+  name: "sol",
+  status: "active",
+  enabled: true,
+  capabilities: { tools: true, input: ["text"], output: ["text"] },
+  limit: { context: 100, output: 10 },
+} as const
 
 function setup(options: FakeContextOptions = {}) {
   const fake = createFakePluginContext({ sessionAgent: "Sisyphus", sessionInfo: { model: opus }, ...options })
@@ -47,19 +57,7 @@ describe("createSessionNamespace", () => {
         sessionAgent: "worker",
         sessionInfo: { model: configured },
         agents: [{ id: "worker", name: "worker", model: configured, mode: "subagent", hidden: false, permissions: [] }],
-        models: [
-          {
-            id: "sol",
-            modelID: "sol",
-            providerID: "openai",
-            name: "sol",
-            status: "active",
-            enabled: true,
-            capabilities: { tools: true, input: ["text"], output: ["text"] },
-            variants: [{ id: "xhigh" }],
-            limit: { context: 100, output: 10 },
-          },
-        ],
+        models: [{ ...sol, variants: [{ id: "xhigh" }] }],
       })
       await session.promptAsync({
         path: { id: "ses_1" },
@@ -89,17 +87,25 @@ describe("createSessionNamespace", () => {
       ])
     })
 
-    it("restores checkpointed session configuration without admitting a pending prompt", async () => {
-      const { fake, session } = setup({ sessionInfo: { parentID: "ses_parent", model: opus } })
+    it.each([
+      { current: opus, switches: true },
+      { current: { providerID: "openai", id: "sol", variant: "xhigh" }, switches: false },
+    ])("restores checkpoint configuration without a pending prompt from $current.id", async ({ current, switches }) => {
+      const configured = { providerID: "openai", id: "sol", variant: "medium" }
+      const { fake, session } = setup({
+        sessionInfo: { parentID: "ses_parent", model: current },
+        agents: [{ id: "worker", name: "worker", model: configured, mode: "subagent", hidden: false, permissions: [] }],
+        models: [{ ...sol, variants: [{ id: "medium" }, { id: "high" }, { id: "xhigh" }] }],
+      })
       const part = withInternalNoReplyMarker(createInternalAgentContinuationTextPart(AGENT_RECOVERY_PROMPT))
+      const model = { providerID: "openai", modelID: "sol", variant: "high" }
 
       const result = await session.promptAsync({
         path: { id: "ses_1" },
         body: {
           noReply: true,
           agent: "worker",
-          model: { providerID: "openai", modelID: "gpt-x" },
-          variant: "high",
+          model,
           tools: { task: false },
           system: "be brief",
           parts: [part],
@@ -110,7 +116,9 @@ describe("createSessionNamespace", () => {
       expect(await fake.context.storage?.get("session-system/ses_1")).toBe("be brief")
       expect(fake.sessionCalls).toEqual([
         { kind: "switchAgent", sessionID: "ses_1", agent: "worker" },
-        { kind: "switchModel", sessionID: "ses_1", model: { providerID: "openai", id: "gpt-x", variant: "high" } },
+        ...(switches
+          ? [{ kind: "switchModel" as const, sessionID: "ses_1", model: { providerID: "openai", id: "sol", variant: "high" } }]
+          : []),
         {
           kind: "update",
           input: { sessionID: "ses_1", permissions: [{ action: "subagent", resource: "*", effect: "deny" }] },
@@ -129,25 +137,14 @@ describe("createSessionNamespace", () => {
           agents: [
             { id: "worker", name: "worker", model: configured, mode: "subagent", hidden: false, permissions: [] },
           ],
-          models: [
-            {
-              id: "sol",
-              modelID: "sol",
-              providerID: "openai",
-              name: "sol",
-              status: "active",
-              enabled: true,
-              capabilities: { tools: true, input: ["text"], output: ["text"] },
-              variants,
-              limit: { context: 100, output: 10 },
-            },
-          ],
+          models: [{ ...sol, variants }],
         })
+        const model = { providerID: "openai", modelID: target, variant: "high" }
         await session.promptAsync({
           path: { id: "ses_1" },
           body: {
             agent: "worker",
-            model: { providerID: "openai", modelID: target },
+            model,
             parts: [{ type: "text", text: "go" }],
           },
         })

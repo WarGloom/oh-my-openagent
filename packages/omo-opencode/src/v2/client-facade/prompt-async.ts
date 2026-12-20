@@ -22,7 +22,7 @@ export type PromptAsyncArgs = {
   readonly path: { readonly id: string }
   readonly body?: {
     readonly agent?: string
-    readonly model?: { readonly providerID: string; readonly modelID: string }
+    readonly model?: { readonly providerID: string; readonly modelID: string; readonly variant?: string }
     readonly variant?: string
     readonly noReply?: boolean
     readonly tools?: Readonly<Record<string, boolean>>
@@ -78,17 +78,26 @@ async function targetModel(
 }
 
 /** The session's agent and model are switched beforehand when they differ. */
-async function switchIfNeeded(context: V2PluginContext, sessionID: string, body: PromptBody): Promise<void> {
+async function switchIfNeeded(
+  context: V2PluginContext,
+  sessionID: string,
+  { body, checkpointRecovery }: { readonly body: PromptBody; readonly checkpointRecovery: boolean },
+): Promise<void> {
   if (body.agent === undefined && body.model === undefined && body.variant === undefined) return
   const current = await context.session.get({ sessionID })
   const agent = body.agent ?? current.agent
-  const keepsCurrentModel =
+  const sameModelID =
     body.model &&
     current.model?.providerID === body.model.providerID &&
     current.model.id === body.model.modelID
-  if (keepsCurrentModel && agent === current.agent && body.variant === undefined) return
+  const keepCurrentModel = sameModelID && body.variant === undefined
+  if (keepCurrentModel && agent === current.agent) return
   if (agent !== undefined && agent !== current.agent) await context.session.switchAgent({ sessionID, agent })
-  const target = await targetModel(context, body, current.model, agent)
+  // A restored agent's model default must not replace the child's current effort.
+  if (checkpointRecovery && keepCurrentModel) return
+  const recoveryVariant = checkpointRecovery ? body.model?.variant : undefined
+  const config = recoveryVariant === undefined ? body : { ...body, variant: body.variant ?? recoveryVariant }
+  const target = await targetModel(context, config, current.model, agent)
   if (target !== undefined && !sameModel(target, current.model))
     await context.session.switchModel({ sessionID, model: target })
 }
@@ -120,7 +129,17 @@ export function createPromptAsync(context: V2PluginContext, report: Report) {
       if (textParts.length === 0 && files.length === 0)
         throw new Error("promptAsync needs at least one text or file part on OpenCode 2.x")
 
-      await switchIfNeeded(context, sessionID, body)
+      const [part] = parts
+      const checkpointRecovery =
+        body.noReply === true &&
+        parts.length === 1 &&
+        part?.synthetic === true &&
+        isTextPartLike(part) &&
+        hasInternalInitiatorMarker(part.text) &&
+        hasInternalNoReplyMarker(part.text) &&
+        stripInternalInitiatorMarkers(part.text) === AGENT_RECOVERY_PROMPT
+
+      await switchIfNeeded(context, sessionID, { body, checkpointRecovery })
       if (body.tools !== undefined) {
         const current = await context.session.get({ sessionID })
         const denied = new Set(
@@ -146,18 +165,7 @@ export function createPromptAsync(context: V2PluginContext, report: Report) {
       if (body.system !== undefined) await setSessionSystem(context, sessionID, body.system)
 
       // Checkpoint recovery only restores configuration; a no-reply steer would leave it pending.
-      const [part] = parts
-      if (
-        body.noReply === true &&
-        parts.length === 1 &&
-        part?.synthetic === true &&
-        isTextPartLike(part) &&
-        hasInternalInitiatorMarker(part.text) &&
-        hasInternalNoReplyMarker(part.text) &&
-        stripInternalInitiatorMarkers(part.text) === AGENT_RECOVERY_PROMPT
-      ) {
-        return
-      }
+      if (checkpointRecovery) return
 
       // Plugin notices steer: queued rows promote one per turn and park behind user prompts.
       const internal = files.length === 0 && isSyntheticOrInternalOnlyTextParts(textParts)
