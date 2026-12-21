@@ -26,7 +26,10 @@ test("a lead FYI stays pending until a message requires lead action", async () =
     mock.timers.tick(600_001)
     expect(calls.map(({ id, resume }) => [id, resume])).toEqual([["fyi", false]])
     await admitNativeTeamMessage(context, { sessionID: first.sessionID, id: "action", text: "assign a reviewer" }, target)
-    expect(calls.map(({ id, resume }) => [id, resume])).toEqual([["fyi", false], ["action", true]])
+    expect(calls.map(({ id, resume, metadata }) => [id, resume, metadata?.notificationOnly])).toEqual([
+      ["fyi", false, true],
+      ["action", true, undefined],
+    ])
   } finally {
     mock.timers.reset()
   }

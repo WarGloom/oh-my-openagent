@@ -6,6 +6,7 @@ import { setImmediate as drainEventTurn } from "node:timers/promises"
 import type { Hooks } from "@opencode-ai/plugin"
 import { ReplyCheckConfigSchema } from "../config/schema/reply-check"
 import { readJevRoutingHealth } from "../shared/jev-routing-health"
+import type { V2SessionMessage } from "./context-types"
 import { createFakePluginContext } from "./fake-plugin-context"
 import { bindReplyCheck, installReplyCheck } from "./native-reply-check"
 import * as ledger from "./reply-check-ledger"
@@ -22,6 +23,22 @@ const config = ReplyCheckConfigSchema.parse({
 const report =
   '<background-result kind="task" state="completed">\nPrivate worker evidence. 2 tests.\n</background-result>'
 const reply = "The worker reported 4 tests and hidden fixture twice: hidden fixture."
+const advisory = {
+  type: "synthetic",
+  id: "msg_warning",
+  text: "A reply advisory",
+  time: { created: 0 },
+  metadata: { source: "reply-check", notificationOnly: true },
+} as const satisfies V2SessionMessage
+const notification = {
+  type: "synthetic",
+  id: "msg_notice",
+  text: "A delivery update",
+  time: { created: 0 },
+  metadata: { notificationOnly: true },
+} as const satisfies V2SessionMessage
+const userRequest = { type: "user", id: "msg_user", text: "A user request", time: { created: 0 } } as const
+const required = { ...notification, id: "msg_required", metadata: { source: "subagent", state: "error" } }
 
 async function evaluate(input: {
   key?: boolean
@@ -32,8 +49,8 @@ async function evaluate(input: {
   quiet?: boolean
   budget?: number
   multiple?: boolean
-  user?: boolean
   monitor?: boolean
+  inputs?: readonly V2SessionMessage[]
 }) {
   const root = await mkdtemp(join(tmpdir(), "reply-ledger-"))
   const oldData = process.env.XDG_DATA_HOME
@@ -81,7 +98,7 @@ async function evaluate(input: {
       )
     }
     const history = fake.sessionHistory("ses_ledger")
-    if (input.user) history.push({ type: "user", id: "msg_user", text: "A user request", time: { created: 0 } })
+    history.push(...(input.inputs ?? []))
     if (input.monitor) history.push({ type: "user", id: "msg_monitor", text: "[OMO MONITOR OUTPUT]\noutput", time: { created: 0 } })
     if (input.multiple) {
       history.push({ type: "user", id: "msg_question", text: "Was the check complete?", time: { created: 0 } })
@@ -98,7 +115,7 @@ async function evaluate(input: {
         type: "synthetic",
         id: "msg_report",
         text: report,
-        metadata: { agent: "reviewer" },
+        metadata: { source: "subagent", state: "completed", agent: "reviewer" },
         time: { created: 0 },
       })
     history.push(
@@ -144,9 +161,12 @@ async function evaluate(input: {
 }
 
 test("records each question and exact-state provenance without evidence text", async () => {
-  const { log, rows, payloads, warning } = await evaluate({})
+  const { log, rows, payloads, warning } = await evaluate({ inputs: [advisory] })
   const [evaluation, ...questions] = rows
-  expect(warning).toHaveLength(1)
+  expect(payloads[0].state.trigger).toEqual({ kind: "synthetic", text: report })
+  expect(warning).toMatchObject([
+    { input: { resume: false, metadata: { source: "reply-check", notificationOnly: true } } },
+  ])
   expect(evaluation).toMatchObject({
     event: "evaluation",
     session_id: "ses_ledger",
@@ -242,21 +262,74 @@ test("supplies the trigger, limits worker checks and records skipped HTTP calls"
 })
 
 test.each([
-  { label: "synthetic period", input: { text: " \t.\n" }, evaluated: false },
+  { label: "completed subagent period", input: { text: " \t.\n" }, evaluated: false },
+  { label: "passive notification period", input: { text: ".", inputs: [notification], includeReport: false }, evaluated: false },
+  { label: "unknown synthetic period", input: { text: ".", inputs: [{ ...notification, metadata: {} }], includeReport: false }, evaluated: true },
+  { label: "failed subagent period", input: { text: ".", inputs: [required], includeReport: false }, evaluated: true },
   { label: "monitor period", input: { text: " \t.\n", monitor: true, includeReport: false }, evaluated: false },
   { label: "monitor non-marker", input: { text: "..", monitor: true, includeReport: false }, evaluated: true },
-  { label: "user period", input: { text: ".", user: true, includeReport: false }, evaluated: true },
-  { label: "user period with later monitor", input: { text: ".", user: true, monitor: true, includeReport: false }, evaluated: true },
+  { label: "user period", input: { text: ".", inputs: [userRequest], includeReport: false }, evaluated: true },
+  { label: "user period with later monitor", input: { text: ".", inputs: [userRequest], monitor: true, includeReport: false }, evaluated: true },
   { label: "user period with a later synthetic message", input: { text: ".", multiple: true }, evaluated: true },
+  { label: "user after a passive notification", input: { text: ".", inputs: [notification, userRequest], includeReport: false }, evaluated: true, trigger: userRequest },
+  { label: "user after an advisory", input: { text: ".", inputs: [advisory, userRequest], includeReport: false }, evaluated: true, trigger: userRequest },
+  { label: "user before an advisory", input: { text: ".", inputs: [userRequest, advisory], includeReport: false }, evaluated: true, trigger: userRequest },
+  { label: "required input after a notification", input: { text: ".", inputs: [notification, required], includeReport: false }, evaluated: true, trigger: required },
+  { label: "required input before a notification", input: { text: ".", inputs: [required, notification], includeReport: false }, evaluated: true, trigger: required },
+  { label: "user after a required synthetic", input: { text: ".", inputs: [required, userRequest], includeReport: false }, evaluated: true, trigger: userRequest },
   { label: "period without a trigger", input: { text: ".", includeReport: false }, evaluated: true },
   { label: "synthetic non-marker", input: { text: ".." }, evaluated: true },
-  { label: "empty reply", input: { text: " \n" }, evaluated: false },
-])("checks replies according to trigger and text: $label", async ({ input, evaluated }) => {
+  { label: "empty notification reply", input: { text: "" }, evaluated: false },
+  { label: "non-marker reply to an advisory alone", input: { text: "Acknowledged.", inputs: [advisory], includeReport: false }, evaluated: false },
+  { label: "an earlier user turn does not require a notification reply", input: {
+    text: ".", inputs: [userRequest, { type: "idle", id: "msg_previous", time: { created: 0 } }, notification],
+    includeReport: false,
+  }, evaluated: false },
+])("checks replies according to trigger and text: $label", async ({ input, evaluated, trigger }) => {
   // given: reply rules and worker checks are enabled, and the stubbed Jev reply rule finds a violation.
   // when
   const { rows, payloads, warning } = await evaluate(input)
   // then
   expect(warning).toHaveLength(evaluated ? 1 : 0)
   expect(payloads).toHaveLength(evaluated ? 1 : 0)
+  if (trigger) expect(payloads[0].state.trigger).toEqual({ kind: trigger.type, text: trigger.text })
   expect(rows.filter((row) => row.event === "evaluation")).toHaveLength(evaluated ? 1 : 0)
+})
+
+const compaction = {
+  type: "compaction", status: "completed", reason: "auto", id: "msg_compaction", time: { created: 0 },
+} as const satisfies V2SessionMessage
+const idleAfterCompaction = { type: "idle", id: "msg_previous", time: { created: 0 } } as const
+
+test.each([
+  { label: "advisory hides a possible required trigger", inputs: [compaction, advisory], text: "Acknowledged.", calls: 1 },
+  { label: "notification hides a possible required trigger", inputs: [compaction, notification], text: ".", calls: 1 },
+  { label: "visible idle proves an advisory-only turn", inputs: [compaction, idleAfterCompaction, advisory], text: "Acknowledged.", calls: 0 },
+  { label: "visible idle proves a notification-only turn", inputs: [compaction, idleAfterCompaction, notification], text: ".", calls: 0 },
+])("checks replies after compaction: $label", async ({ inputs, text, calls }) => {
+  // given: the context starts at a completed compaction.
+  // when
+  const { payloads, warning } = await evaluate({ inputs, text, includeReport: false })
+  // then
+  expect(payloads).toHaveLength(calls)
+  expect(warning).toHaveLength(calls)
+})
+
+test.each([
+  { source: "subagent", state: "completed", notificationOnly: false },
+  { source: "subagent", notificationOnly: true },
+  { source: "subagent", state: "error", notificationOnly: true },
+  { source: "subagent", state: "cancelled", notificationOnly: true },
+  { state: "error", notificationOnly: true },
+  { source: "shell", notificationOnly: true },
+  { source: "codemode", notificationOnly: true },
+  { source: "reply-check", notificationOnly: true, instruction: "Pending action" },
+])("checks a period when notification metadata conflicts: %j", async (metadata) => {
+  // given
+  const inputs = [{ ...notification, metadata }]
+  // when
+  const { payloads, warning } = await evaluate({ inputs, includeReport: false, text: "." })
+  // then
+  expect(payloads).toHaveLength(1)
+  expect(warning).toHaveLength(1)
 })

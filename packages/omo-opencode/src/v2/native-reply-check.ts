@@ -9,9 +9,19 @@ import type { V2Event, V2PluginContext, V2Registration } from "./context-types"
 
 const configs = new WeakMap<Hooks, ReplyCheckConfig>()
 const MAX_REPLY_LENGTH = 32768
+const REPLY_CHECK_SOURCE = "reply-check"
 
 type Rule = { readonly name: string; readonly citation: string; readonly rule_text: string }
 type Finding = { readonly rule: Rule; readonly text: string; readonly provenance?: string }
+
+// Match the host's EmptyResponse precedence for synthetic inputs.
+function isNotificationOnly(metadata: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (!metadata || metadata.notificationOnly === false || metadata.instruction !== undefined) return false
+  if (metadata.source === "shell" || metadata.source === "codemode") return false
+  if (metadata.source === "subagent") return metadata.state === "completed"
+  if (metadata.state !== undefined && metadata.state !== "completed") return false
+  return metadata.notificationOnly === true
+}
 
 export function bindReplyCheck(hooks: Hooks, config: ReplyCheckConfig | undefined): void {
   if (config) configs.set(hooks, config)
@@ -54,6 +64,31 @@ export function installReplyCheck(
       if (final.error || final.finish !== "stop" || final.content.some((part) => part.type === "tool")) return
       const reply = final.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
       if (signal.aborted || !reply.trim()) return
+      const boundary = history.slice(0, -1).findLastIndex((message) => message.type === "idle")
+      const turn = history.slice(boundary + 1, -2)
+      // Context can omit required inputs before a completed compaction.
+      const completeTurn = !turn.some((message) => message.type === "compaction" && message.status === "completed")
+      const inputs = turn.flatMap((message) =>
+        message.type === "user" || message.type === "synthetic"
+          ? [{
+              kind: message.type,
+              text: message.text,
+              source: message.metadata?.source,
+              notificationOnly: message.type === "synthetic" && isNotificationOnly(message.metadata),
+            }]
+          : [],
+      )
+      const triggers = inputs.filter((message) =>
+        !(message.notificationOnly && message.source === REPLY_CHECK_SOURCE),
+      )
+      if (completeTurn && inputs.length && !triggers.length) return
+
+      const required =
+        triggers.find((message) => message.kind === "user" && !message.text.startsWith("[OMO MONITOR OUTPUT]")) ??
+        triggers.find((message) => message.kind === "synthetic" && !message.notificationOnly)
+      if (completeTurn && reply.trim() === "." && !required && triggers.length) return
+      const trigger = required ?? triggers[0]
+      const triggerState = trigger ? { kind: trigger.kind, text: trigger.text } : undefined
       const timestamp = new Date().toISOString()
       const evaluation_id = randomUUID()
       const modes: Record<keyof EvaluationRecord["modes"], EvaluationRecord["modes"]["reply_rules"]> = {
@@ -71,18 +106,6 @@ export function installReplyCheck(
         calls++
         return true
       }
-      const boundary = history.slice(0, -1).findLastIndex((message) => message.type === "idle")
-      const trigger = history
-        .slice(boundary + 1)
-        .find((message) => message.type === "user" || message.type === "synthetic")
-      if (
-        reply.trim() === "." &&
-        (trigger?.type === "synthetic" || (trigger?.type === "user" && trigger.text.startsWith("[OMO MONITOR OUTPUT]")))
-      ) return
-      const triggerState =
-        trigger && (trigger.type === "user" || trigger.type === "synthetic")
-          ? { kind: trigger.type, text: trigger.text }
-          : undefined
       const code = new Map<string, number>()
       const count = (rule: string, matches: number) => code.set(rule, (code.get(rule) ?? 0) + matches)
       let warning_queued = false
@@ -194,6 +217,7 @@ export function installReplyCheck(
             details,
           delivery: "steer",
           resume: false,
+          metadata: { source: REPLY_CHECK_SOURCE, notificationOnly: true },
         })
         warning_queued = true
       } finally {

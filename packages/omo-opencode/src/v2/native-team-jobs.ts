@@ -32,7 +32,14 @@ export async function admitNativeTeamMessage(
   const child = await context.session.get({ sessionID: message.sessionID })
   if (!child.parentID) {
     const { sessionID, id, text, resume = true } = message
-    await context.session.synthetic({ sessionID, id, text, delivery: "steer", resume })
+    await context.session.synthetic({
+      sessionID,
+      id,
+      text,
+      delivery: "steer",
+      resume,
+      ...(resume === false ? { metadata: { notificationOnly: true } } : {}),
+    })
     return
   }
   const parent = await context.session.get({ sessionID: child.parentID })
