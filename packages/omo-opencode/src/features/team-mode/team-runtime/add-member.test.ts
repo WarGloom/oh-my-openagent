@@ -397,7 +397,7 @@ describe("addTeamMember", () => {
 
     // then
     expect(result).toMatchObject({ teamRunId: runtime.teamRunId, memberName: "worker-b", status: "running" })
-    expect(result.sessionId).toBe("session-worker-b: prompt-worker-b")
+    expect(result.sessionId).toBe("session-worker-b")
     const after = await loadRuntimeState(runtime.teamRunId, config)
     expect(after.members.map((member) => member.name)).toEqual(["lead", "worker-a", "worker-b"])
     expect(after.members.find((member) => member.name === "worker-a")).toEqual(
@@ -488,7 +488,7 @@ describe("addTeamMember", () => {
     // given
     const baseDir = await mkdtemp(path.join(tmpdir(), "team-add-rollback-"))
     temporaryDirectories.push(baseDir)
-    const failingTaskId = "task-worker-b: prompt-worker-b"
+    const failingTaskId = "task-worker-b"
     const { manager, cancelTaskMock } = createManager(
       baseDir,
       async (input) => {

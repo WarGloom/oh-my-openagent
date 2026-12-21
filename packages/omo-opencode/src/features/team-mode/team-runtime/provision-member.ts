@@ -170,12 +170,10 @@ export async function provisionTeamMember(input: ProvisionTeamMemberInput): Prom
     input.categoryExamples,
     input.leadAgentName,
   )
-  const memberGoal = input.member.prompt?.replace(/\s+/g, " ").trim()
-
   input.ctx.abortSignal?.throwIfAborted()
   const task = await input.bgMgr.launch({
     decisionId: resolvedMember.decisionId,
-    description: memberGoal ? `${input.member.name}: ${memberGoal}` : input.member.name,
+    description: input.member.name,
     prompt: buildMemberPrompt({
       teamName: input.teamName,
       teamRunId: input.teamRunId,

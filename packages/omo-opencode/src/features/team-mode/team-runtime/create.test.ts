@@ -613,7 +613,7 @@ describe("createTeamRun", () => {
     const launchInputs = launchMock.mock.calls.map((call) => call[0] as LaunchInput)
     for (const member of spec.members) {
       const expectedWorktree = path.resolve(baseDir, member.worktreePath!)
-      const launchInput = launchInputs.find((input) => input.description === `${member.name}: ${member.prompt}`)
+      const launchInput = launchInputs.find((input) => input.description === member.name)
       expect(launchInput?.cwd).toBe(expectedWorktree)
       expect(launchInput?.prompt).toContain(`Worktree: ${expectedWorktree}`)
     }
@@ -866,6 +866,7 @@ describe("createTeamRun", () => {
           status: "running",
         }) as BackgroundTask,
     )
+    const assignment = "First assignment\nwith preserved whitespace\t".repeat(500)
     const spec: TeamSpec = {
       version: 1,
       name: "alpha-team",
@@ -877,7 +878,7 @@ describe("createTeamRun", () => {
           kind: "category",
           name: "member-1",
           category: "quick",
-          prompt: "Normalize\n\n this\tmember goal",
+          prompt: assignment,
           backendType: "in-process",
           isActive: true,
         },
@@ -897,7 +898,8 @@ describe("createTeamRun", () => {
 
     // then
     expect(launchMock).toHaveBeenCalledTimes(1)
-    expect(launchMock.mock.calls[0]?.[0]).toMatchObject({ description: "member-1: Normalize this member goal" })
+    expect(launchMock.mock.calls[0]?.[0].description).toBe("member-1")
+    expect(launchMock.mock.calls[0]?.[0].prompt).toContain(assignment)
     expect(resolveMemberMock).toHaveBeenCalledTimes(1)
     expect(resolveMemberMock.mock.calls[0]?.[0]).toMatchObject({ name: "member-1" })
     expect(runtimeState.members.map((member) => ({ name: member.name, sessionId: member.sessionId }))).toEqual([
