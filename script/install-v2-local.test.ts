@@ -374,6 +374,8 @@ test("the detached submission returns before anything drains or stops the servic
     const submitted = (await readFile(join(root, "submitted"), "utf8")).split("\n")
     expect(submitted).toContain("--drain-seconds=600")
     expect(submitted).toContain("--migration-backup")
+    // systemd reads properties only before the command.
+    expect(submitted.slice(0, submitted.indexOf("/usr/bin/bash"))).toContain("--property=CPUWeight=1000")
     expect(submitted.slice(submitted.indexOf("--detached-worker"))).toEqual([
       "--detached-worker",
       root,
