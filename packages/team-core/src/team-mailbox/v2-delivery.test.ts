@@ -1,12 +1,10 @@
 import { expect, onTestFinished, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { TeamModeConfigSchema } from "../config"
 import { createRuntimeState, loadRuntimeState, transitionRuntimeState } from "../team-state-store/store"
-import { getRuntimeStateDir, resolveBaseDir } from "../team-registry/paths"
 import type { TeamSpec } from "../types"
 import { sendMessage } from "./send"
 import { inspectDeliveryReservationState } from "./reservation"
@@ -160,7 +158,7 @@ test("#given a session replaced before delivery #when admission runs #then it ta
   expect(admitted).toEqual(["session-B"])
 })
 
-test("#given admission holds the state lock #when a replacement runs concurrently #then it follows the delivery", async () => {
+test("#given a slow admission #when the session is replaced meanwhile #then the state stays writable and the replacement gets the message", async () => {
   // given
   const input = await setup()
   const started = Promise.withResolvers<void>()
@@ -177,23 +175,28 @@ test("#given admission holds the state lock #when a replacement runs concurrentl
     },
   })
   await started.promise
-  expect(
-    (await stat(path.join(getRuntimeStateDir(resolveBaseDir(input.config), input.teamRunId), "state.lock"))).isFile(),
-  ).toBe(true)
-  const replacement = transitionRuntimeState(
+  await transitionRuntimeState(
     input.teamRunId,
-    (state) => {
-      order.push("replacement")
-      return {
-        ...state,
-        members: state.members.map((member) => (member.name === "m1" ? { ...member, sessionId: "session-B" } : member)),
-      }
-    },
+    (state) => ({
+      ...state,
+      members: state.members.map((member) => (member.name === "m1" ? { ...member, sessionId: "session-B" } : member)),
+    }),
     input.config,
   )
+  order.push("replaced")
   release.resolve()
-  const [delivered] = await Promise.all([delivery, replacement])
   // then
-  expect(delivered).toEqual({ admitted: [input.messageId], deferred: false })
-  expect(order).toEqual(["admit:session-A", "admitted", "replacement"])
+  expect(await delivery).toEqual({ admitted: [], deferred: false })
+  expect(await inspectDeliveryReservationState(input.teamRunId, input.memberName, input.messageId, input.config)).toBe(
+    "inbox",
+  )
+  const redelivered = await deliverMailboxV2({
+    ...input,
+    sessionID: "session-B",
+    admit: async ({ sessionID }) => {
+      order.push(`admit:${sessionID}`)
+    },
+  })
+  expect(redelivered).toEqual({ admitted: [input.messageId], deferred: false })
+  expect(order).toEqual(["admit:session-A", "replaced", "admitted", "admit:session-B"])
 })

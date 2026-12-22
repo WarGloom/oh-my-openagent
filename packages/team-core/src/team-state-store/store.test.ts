@@ -34,7 +34,6 @@ import {
   loadRuntimeState,
   saveRuntimeState,
   transitionRuntimeState,
-  transitionRuntimeStateAsync,
 } from "./store"
 
 async function createTemporaryBaseDir(): Promise<string> {
@@ -479,16 +478,6 @@ const runtimeChangeCases: readonly RuntimeChangeCase[] = [
         (await transitionRuntimeState(teamRunId, (state) => ({ ...state, status: "active" }), config)).teamRunId
     },
     expectedStatus: "active",
-  },
-  {
-    operation: "transitionRuntimeStateAsync",
-    arrange: async (config) => {
-      const { teamRunId } = await createdRun(config)
-      return async () =>
-        (await transitionRuntimeStateAsync(teamRunId, async (state) => ({ ...state, status: "failed" }), config))
-          .teamRunId
-    },
-    expectedStatus: "failed",
   },
   {
     operation: "listActiveTeams removing a deleted runtime",
