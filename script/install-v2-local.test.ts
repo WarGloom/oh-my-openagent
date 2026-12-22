@@ -103,8 +103,8 @@ async function runActivation(replies: readonly Reply[], cwd = repo, profile: "po
   return { code, stdout: stdout.split("\n").filter((line) => line.startsWith("OMO activation check:")).join("\n"), stderr: stdout + stderr }
 }
 
-test("accepts cold delayed activation only after all four primary agents load", async () => {
-  // given a cold catalog, then three agents, then all four
+test("accepts cold delayed activation only after every required primary agent loads", async () => {
+  // given a cold catalog, then a catalog without atlas, then the complete one
   const replies = [
     { status: 200, body: JSON.stringify({ data: [] }) },
     { status: 200, body: JSON.stringify({ data: agents.slice(0, 3) }) },
@@ -114,7 +114,7 @@ test("accepts cold delayed activation only after all four primary agents load", 
   const result = await runActivation(replies)
   // then it accepts the complete catalog before the deadline
   expect(result.code).toBe(0)
-  expect(result.stdout).toContain("primary agents 4")
+  expect(result.stdout).toContain("primary agents 3")
   expect(result.stderr).toContain('"requests":6')
   expect(result.stderr).toContain('"expired":false')
 })
@@ -138,7 +138,7 @@ test.each([
 test("recovers from connection refusal and a transient HTTP response", async () => {
   const result = await runActivation([{ status: 0, body: "", refused: true }, { status: 503, body: credential }, ready])
   expect(result.code).toBe(0)
-  expect(result.stdout).toContain("primary agents 4")
+  expect(result.stdout).toContain("primary agents 3")
   expect(result.stderr).toContain('"requests":4')
 })
 
@@ -152,13 +152,24 @@ test("fails at the shared deadline when the plugin never loads", async () => {
   expect(result.stderr).toContain('"expired":true')
 })
 
+test("accepts a catalog without hephaestus, which OMO omits for models it does not support", async () => {
+  // given the catalog of a config whose first hephaestus model is not a GPT model
+  const catalog = agents.filter((agent) => agent.id !== "hephaestus")
+  // when the shipped client checks readiness
+  const result = await runActivation([{ status: 200, body: JSON.stringify({ data: catalog }) }])
+  // then the loaded plugin passes on the first round
+  expect(result.code).toBe(0)
+  expect(result.stderr).toContain('"requests":2')
+  expect(result.stderr).toContain('"expired":false')
+})
+
 test("resolves activation dependencies from the repo when invoked from a foreign cwd", async () => {
   // given a caller outside the repository
   // when the actual activation invocation runs from that directory
   const result = await runActivation([ready], "/")
   // then the client resolves zod and accepts the complete catalog in the repository
   expect(result.code).toBe(0)
-  expect(result.stdout).toContain("primary agents 4")
+  expect(result.stdout).toContain("primary agents 3")
   expect(result.stderr).toContain(`"cwd":${JSON.stringify(repo)}`)
 })
 
@@ -166,7 +177,7 @@ test("resolves activation dependencies from the repo when invoked from a foreign
 test("checks only the isolated Dev endpoint and plugin when activating Dev", async () => {
   const result = await runActivation([ready], repo, "dev")
   expect(result.code).toBe(0)
-  expect(result.stdout).toContain("primary agents 4")
+  expect(result.stdout).toContain("primary agents 3")
 })
 
 const stopService = installer.match(/^stop_service\(\) \{\n[\s\S]*?^\}$/m)?.[0]

@@ -772,13 +772,16 @@ try {
 	pluginUrl.searchParams.set("location[directory]", process.env.OMO_INSTALL_WORKSPACE)
 	const plugins = z.object({ data: z.array(z.object({ source: z.object({ type: z.string(), path: z.string().optional() }), state: z.object({ status: z.string() }) })) })
 	const requiredPaths = [process.env.OMO_INSTALL_PLUGIN, "/op/opencode-with-claude", "/oc-codex-multi-auth"]
-	const primary = [/sisyphus/i, /hephaestus/i, /prometheus/i, /atlas/i]
-	let last = "catalog or plugin inventory incomplete"
+	// OMO omits Hephaestus when its configured model is not a supported GPT model, so its absence is not a load failure.
+	const primary = [/sisyphus/i, /prometheus/i, /atlas/i]
+	let last = "no response received"
+	const expired = () => new Error("deadline expired; last observation: " + last)
 	async function request(endpoint, schema) {
 		let response
 		try {
 			response = await fetch(endpoint, { headers: { authorization }, signal, redirect: "error" })
 		} catch (error) {
+			if (signal.aborted) throw expired()
 			if (error?.code !== "ECONNREFUSED") throw new Error(endpoint.pathname + ": request failed")
 			last = endpoint.pathname + ": connection refused"
 			return
@@ -792,18 +795,24 @@ try {
 		try {
 			return schema.parse(await response.json())
 		} catch {
+			if (signal.aborted) throw expired()
 			throw new Error(endpoint.pathname + ": invalid response")
 		}
 	}
 	for (;;) {
-		if (signal.aborted) throw new Error("deadline expired; last observation: " + last)
+		if (signal.aborted) throw expired()
 		const body = await request(url, catalog)
 		const inventory = body && await request(pluginUrl, plugins)
-		if (inventory && primary.every((name) => body.data.some((agent) => name.test(agent.id))) &&
-			requiredPaths.every((path) => inventory.data.some((plugin) => plugin.state.status === "active" && plugin.source.type === "local" && plugin.source.path?.includes(path)))) break
-		if (inventory) last = "catalog or plugin inventory incomplete"
+		if (inventory) {
+			const missing = [
+				...primary.filter((name) => !body.data.some((agent) => name.test(agent.id))).map((name) => "agent " + name.source),
+				...requiredPaths.filter((path) => !inventory.data.some((plugin) => plugin.state.status === "active" && plugin.source.type === "local" && plugin.source.path?.includes(path))).map((path) => "active plugin " + path),
+			]
+			if (!missing.length) break
+			last = "missing " + missing.join(", ")
+		}
 		try { await setTimeout(100, undefined, { signal }) } catch {
-			throw new Error("deadline expired; last observation: " + last)
+			throw expired()
 		}
 	}
 	console.log(`OMO activation check: HTTP 200; primary agents ${primary.length}; OMO/OWC/oc-codex plugins active`)
