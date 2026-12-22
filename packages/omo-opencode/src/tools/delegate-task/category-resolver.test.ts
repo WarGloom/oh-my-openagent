@@ -10,6 +10,9 @@ import * as connectedProvidersCache from "../../shared/connected-providers-cache
 import { CATEGORY_MODEL_REQUIREMENTS } from "../../shared/model-requirements"
 import { unsafeTestValue } from "../../../../../test-support/unsafe-test-value"
 import { DEEP_LOW_CATEGORY_PROMPT_APPEND, DEEP_LOW_CATEGORY_PROMPT_APPEND_GPT } from "./openai-categories"
+import { OhMyOpenCodeConfigSchema } from "../../config"
+import { getFallbackModelsForSession } from "../../hooks/runtime-fallback/fallback-models"
+import { SessionCategoryRegistry } from "../../shared/session-category-registry"
 
 const PROMPT_INPUT_SENTINEL = "PROMPT_INPUT_SENTINEL"
 const DESCRIPTION_INPUT_SENTINEL = "DESCRIPTION_INPUT_SENTINEL"
@@ -124,6 +127,32 @@ describe("resolveCategoryExecution", () => {
       { providers: ["openai"], model: "gpt-5.5", variant: "high" },
       ...CATEGORY_MODEL_REQUIREMENTS["deep-low"].fallbackChain,
     ])
+  })
+
+  test("a session started through the retired name deep falls back through the deep-low chain", async () => {
+    //#given
+    const config = OhMyOpenCodeConfigSchema.parse({
+      agents: { "sisyphus-junior": { fallback_models: ["google/gemini-4-neon", "local/small"] } },
+      categories: { "deep-low": { model: "google/gemini-4-neon", fallback_models: ["openai/gpt-6.2-sol"] } },
+    })
+    const args = {
+      category: "deep",
+      prompt: PROMPT_INPUT_SENTINEL,
+      description: DESCRIPTION_INPUT_SENTINEL,
+      run_in_background: false,
+      load_skills: [],
+    }
+    const executorCtx = { ...createMockExecutorContext(), userCategories: config.categories }
+
+    //#when
+    const result = await resolveCategoryExecution(args, executorCtx, undefined, undefined)
+    SessionCategoryRegistry.register("ses_retired_category", args.category)
+    const models = getFallbackModelsForSession("ses_retired_category", "sisyphus-junior", config)
+    SessionCategoryRegistry.remove("ses_retired_category")
+
+    //#then
+    expect(result.error).toBeUndefined()
+    expect(models).toEqual(["openai/gpt-6.2-sol"])
   })
 
   test("prefers the canonical models chain over legacy model fields and carries entry reasoning", async () => {

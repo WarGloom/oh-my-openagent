@@ -141,6 +141,8 @@ export async function resolveCategoryExecution(
     const allCategoryNames = Object.keys(enabledCategories).join(", ")
     return categoryResolutionError(`Unknown category: "${categoryName}". Available: ${allCategoryNames}`)
   }
+  // Callers record args.category for the child session, and runtime fallback looks its chain up by that name.
+  args.category = categoryName
 
   const configuredCategory = userCategories?.[categoryName]
   if (configuredCategory?.models_distribution === "round_robin" && configuredCategory.models?.length) {
