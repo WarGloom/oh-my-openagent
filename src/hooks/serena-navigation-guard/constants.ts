@@ -37,6 +37,6 @@ export const NON_CODE_FILE_EXTENSIONS = new Set([
   ".xml",
 ])
 
-export const EXCLUDED_AGENT_KEYS = new Set(["explore", "librarian", "multimodal-looker", "compaction"])
+export const EXCLUDED_AGENT_KEYS = new Set(["explore", "multimodal-looker", "compaction"])
 
 export const MAX_VIOLATIONS_BEFORE_FALLBACK = 3

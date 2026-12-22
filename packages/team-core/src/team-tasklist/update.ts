@@ -1,5 +1,7 @@
+import { mkdir } from "node:fs/promises"
+
 import type { TeamModeConfig } from "../config"
-import { getTaskClaimLockPath, getTaskFilePath, resolveBaseDir } from "../team-registry"
+import { getTaskClaimLockPath, getTaskClaimsDir, getTaskFilePath, resolveBaseDir } from "../team-registry"
 import { publishTeamRuntimeChange } from "../team-state-store/changes"
 import { atomicWrite, withLock } from "../team-state-store/locks"
 import { TaskSchema } from "../types"
@@ -56,8 +58,11 @@ export async function updateTaskStatus(
     return updateTaskStatus(teamRunId, taskId, newStatus, memberName, config)
   }
 
+  const baseDirectory = resolveBaseDir(config)
+  await mkdir(getTaskClaimsDir(baseDirectory, teamRunId), { recursive: true, mode: 0o700 })
+
   return withLock(
-    getTaskClaimLockPath(resolveBaseDir(config), teamRunId, taskId),
+    getTaskClaimLockPath(baseDirectory, teamRunId, taskId),
     async () => {
       const refreshedTask = await getTask(teamRunId, taskId, config)
       await assertTaskMutationAllowed({ teamRunId, memberName, task: refreshedTask }, config)
@@ -68,7 +73,7 @@ export async function updateTaskStatus(
       if (newStatus !== "deleted" && refreshedTask.owner !== memberName) throw new CrossOwnerUpdateError()
       const updatedTask = TaskSchema.parse({ ...refreshedTask, status: newStatus, updatedAt: Date.now() })
       await atomicWrite(
-        getTaskFilePath(resolveBaseDir(config), teamRunId, taskId),
+        getTaskFilePath(baseDirectory, teamRunId, taskId),
         `${JSON.stringify(updatedTask, null, 2)}\n`,
       )
       publishTeamRuntimeChange(teamRunId)

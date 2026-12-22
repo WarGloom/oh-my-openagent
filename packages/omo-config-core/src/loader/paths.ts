@@ -18,8 +18,6 @@ export type ResolveOmoConfigPathsOptions = {
 
 export const MAX_PROJECT_CONFIG_DIRECTORY_DEPTH = 256
 
-const ACCOUNT_HOME_DIR = resolveAccountHomeDir()
-
 export function resolveHomeDir(env: OmoConfigEnv = process.env): string {
   const homeDir = env.HOME ?? env.USERPROFILE ?? process.cwd()
   return homeDir.startsWith("/") ? posix.resolve(homeDir) : toPosixPath(resolve(homeDir))
@@ -127,7 +125,7 @@ export function resolveOmoConfigPaths(options: ResolveOmoConfigPathsOptions): re
     options.cwd,
     resolveHomeDir(env),
     fileSystem,
-    ACCOUNT_HOME_DIR,
+    resolveAccountHomeDir(),
   )
   return [
     { path: userPath, scope: "user" },

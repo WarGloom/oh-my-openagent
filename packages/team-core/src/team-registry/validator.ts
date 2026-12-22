@@ -5,7 +5,7 @@ import type { Member, TeamSpec } from "../types"
 
 const HYPERPLAN_REQUIRED_CATEGORIES = ["unspecified-low", "unspecified-high", "ultrabrain", "artistry"] as const
 const UNKNOWN_SUBAGENT_MESSAGE =
-  "Unknown subagent_type '<name>'. Available ELIGIBLE agents: sisyphus, atlas, sisyphus-junior, hephaestus (if D-36 applied). Use delegate-task for read-only agents like oracle, librarian, explore, metis, momus, multimodal-looker."
+  "Unknown subagent_type '<name>'. Available ELIGIBLE agents: sisyphus, atlas, sisyphus-junior, hephaestus (if D-36 applied). Use delegate-task for read-only agents like oracle, explore, metis, momus, multimodal-looker."
 
 export type ValidateSpecOptions = {
   allowUnknownSubagentTypes?: boolean

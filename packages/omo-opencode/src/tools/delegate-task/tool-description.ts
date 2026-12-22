@@ -107,7 +107,7 @@ ${showTierRouting ? `CATEGORY ROUTING FOR NEW TASKS: ${routing.mode === "active"
 
   ${showTierRouting ? "New tasks: automatic selection is the default. To select explicitly, choose one:" : "New tasks: automatic selection is unavailable. Provide exactly one:"}
   - category: For task delegation (uses Sisyphus-Junior with category-optimized model)
-  - subagent_type: For direct agent invocation (explore, librarian, oracle, etc.)
+   - subagent_type: For direct agent invocation (explore, oracle, etc.)
 
   **DO NOT provide both.** A category selects its own executor. Combining it with a different named agent fails before launch.
 
@@ -115,7 +115,7 @@ ${showTierRouting ? `CATEGORY ROUTING FOR NEW TASKS: ${routing.mode === "active"
   - category: Use predefined category → Spawns Sisyphus-Junior with category config
     Available categories:
   ${categoryList}
-  - subagent_type: Use specific agent directly (explore, librarian, oracle, metis, momus)
+   - subagent_type: Use specific agent directly (explore, oracle, metis, momus)
   - run_in_background: true is the standard spawn: returns a background task ID like \`bg_...\` at once and the completion notification delivers the result. false blocks this response until the child finishes (a 30-minute inactivity window, reset by OpenCode busy/retry/running status, not a total wall-clock limit); use it only for a short child whose result gates your very next call. Omitted counts as false.
   - task_id: Continuation session id (\`ses_...\`) from task metadata. Continue the same child with a required prompt. Omit category and subagent_type. Do not use a background task ID (\`bg_...\`).
   - command: The command that triggered this task (optional, for slash command tracking).

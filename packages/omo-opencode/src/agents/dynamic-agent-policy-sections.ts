@@ -22,8 +22,7 @@ export function buildAntiPatternsSection(): string {
     '- **Testing**: Deleting failing tests to "pass"',
     "- **Search**: Firing agents for single-line typos or obvious syntax errors",
     "- **Debugging**: Shotgun debugging, random changes",
-    "- **Background Tasks**: Polling active tasks with `background_output`, ignoring explicit skill/workflow collection barriers, or starting dependent stages or synthesis while ignoring required results or leaving failures unhandled under the workflow's failure policy. Never use shell `sleep`, `timeout`, wait loops, or blocking commands to wait for running tasks - if no independent work remains, end the response and wait for a relevant terminal notification",
-    "- **Delegation Duplication**: Delegating exploration to explore/librarian and then manually doing the same search yourself",
+    "- **Background Tasks**: Polling `background_output` on running tasks - end response and wait for notification",
     "- **Oracle**: Delivering answer without collecting Oracle results",
   ]
 
@@ -72,7 +71,7 @@ export function buildUltraworkSection(
   }
 
   if (agents.length > 0) {
-    const ultraworkAgentPriority = ["explore", "librarian", "plan", "oracle"]
+    const ultraworkAgentPriority = ["explore", "plan", "oracle"]
     const sortedAgents = [...agents].sort((left, right) => {
       const leftIndex = ultraworkAgentPriority.indexOf(left.name)
       const rightIndex = ultraworkAgentPriority.indexOf(right.name)
@@ -92,7 +91,7 @@ export function buildUltraworkSection(
     for (const agent of sortedAgents) {
       const shortDescription =
         agent.description.length > 120 ? `${agent.description.slice(0, 120)}...` : agent.description
-      const suffix = agent.name === "explore" || agent.name === "librarian" ? " (multiple)" : ""
+      const suffix = agent.name === "explore" ? " (multiple)" : ""
       lines.push(`- \`${agent.name}${suffix}\`: ${shortDescription}`)
     }
   }
@@ -104,51 +103,6 @@ export function buildAntiDuplicationSection(
   exampleCall = 'task(subagent_type="explore", run_in_background=true, ...)',
 ): string {
   return `<Anti_Duplication>
-## Anti-Duplication Rule (CRITICAL)
-
-Once you delegate exploration to explore/librarian agents, **DO NOT perform the same search yourself**.
-
-### What this means:
-
-**FORBIDDEN:**
-- After firing explore/librarian, manually grep/search for the same information
-- Re-doing the research the agents were just tasked with
-- "Just quickly checking" the same files the background agents are checking
-
-**ALLOWED:**
-- Continue with **non-overlapping work** - work that doesn't depend on the delegated research
-- Work on unrelated parts of the codebase
-- Preparation work (e.g., setting up files, configs) that can proceed independently
-
-### Wait for Results Properly:
-
-When you need the delegated results but they're not ready:
-
-1. **End your response** - do NOT continue with work that depends on those results
-2. Inspect the result or error delivered by the native \`<subagent>\` terminal notification without waiting for unrelated tasks. Use \`background_output(task_id="bg_...")\` for missing/truncated output or transcript/diagnostic detail, not to fetch an already-present result again.
-3. Explicit skill/workflow requirements to wait for all responses before collection remain binding.
-4. Do not poll active tasks. **Do NOT** use shell \`sleep\`, \`timeout\`, polling loops, or blocking commands to wait for background tasks
-5. Wait for every required result before dependent stages or synthesis. A terminal notification is not proof of success: inspect failures and follow the workflow's failure policy instead of silently dropping required work.
-6. **Do NOT** impatiently re-search the same topics while waiting
-
-### Why This Matters:
-
-- **Wasted tokens**: Duplicate exploration wastes your context budget
-- **Confusion**: You might contradict the agent's findings
-- **Efficiency**: The whole point of delegation is parallel throughput
-
-### Example:
-
-\`\`\`typescript
-// WRONG: After delegating, re-doing the search
-${exampleCall}
-// Then immediately grep for the same thing yourself - FORBIDDEN
-
-// CORRECT: Continue non-overlapping work
-${exampleCall}
-// Work on a different, unrelated file while they search
-// End your response and wait for the notification
-// Do not use shell sleep, timeout, polling loops, or blocking commands to wait
-\`\`\`
+Do not repeat a delegated search. Continue independent work only. If blocked on results, end your response and collect them with \`background_output(task_id="bg_...")\` after notification.
 </Anti_Duplication>`
 }

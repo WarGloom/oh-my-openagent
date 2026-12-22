@@ -114,7 +114,7 @@ For OpenCode:
 
 - **Eligible built-ins:** `sisyphus`, `atlas`, `sisyphus-junior`.
 - **Conditional:** `hephaestus` (registry verdict `conditional`; OpenCode still sets `teammate: "allow"` in `tool-config-handler.ts`).
-- **Hard-reject:** `oracle`, `librarian`, `explore`, `multimodal-looker`, `metis`, `momus`, `prometheus`.
+- **Hard-reject:** `oracle`, `explore`, `multimodal-looker`, `metis`, `momus`, `prometheus`.
 
 Hard-reject agents fail TeamSpec parsing because they cannot write mailbox state. Use the `task` tool for those agents; its implementation module is named `delegate-task`. Project-defined members must meet the requirements above.
 
@@ -126,7 +126,7 @@ The following rules apply only to Senpi, not the OpenCode edition described in t
 - **`kind: "subagent_type"`** (alias `"agent"`): a user-defined agent from `omo.json` `agents`, invoked directly. `prompt` optional. The kind is inferred from whichever field you set, so you can omit it.
 
 - **Eligible:** any resolvable category, and any user-defined agent.
-- **Rejected at parse:** the curated read-only agents (`explore`, `librarian`, `plan-consultant`, `plan-reviewer`) and the ulw-loop reviewer trio (`omo-native-code-reviewer`, `omo-native-qa-executor`, `omo-native-gate-reviewer`).
+- **Rejected at parse:** the curated read-only agents (`explore`, `plan-consultant`, `plan-reviewer`) and the ulw-loop reviewer trio (`omo-native-code-reviewer`, `omo-native-qa-executor`, `omo-native-gate-reviewer`).
 
 The curated agents are read-only and in-process, so they can't write mailbox state. The reviewer trio is rejected because process-mode members drop reviewer instructions and tool allowlists. Route both groups through the `task` tool instead (`packages/senpi-task/src/team/member-validator.ts`).
 

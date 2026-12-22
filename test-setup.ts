@@ -82,6 +82,7 @@ process.env.OMO_TEST_RUN = "1"
 let isGlobalMockCleanup = false
 const { restoreModuleMocks } = installModuleMockLifecycle(mock, {
   shouldPreserveActiveMocksOnRestore: () => isGlobalMockCleanup,
+  restoreKeepsModuleMocks: true,
   registerGlobalRestore: true,
 })
 let environmentSnapshot: NodeJS.ProcessEnv = { ...process.env }

@@ -76,7 +76,7 @@ describe("OPENAI_CATEGORIES deep lanes", () => {
     expect(low?.requiresModel).toEqual(["gpt-6.2-sol"])
     expect(high?.config).toEqual({ model: "openai/gpt-6.3-astra", variant: "high" })
     expect(high?.requiresModel).toEqual(["gpt-6.3-astra"])
-    expect(highCat?.config).toEqual({ model: "anthropic/claude-opus-5-5", variant: "medium" })
+    expect(highCat?.config).toEqual({ model: "anthropic/claude-opus-5-6", variant: "medium" })
     expect(highCat?.resolvePromptAppend).toBe(resolveUnspecifiedHighCategoryPromptAppend)
   })
 
@@ -103,7 +103,7 @@ describe("GPT-6 Astra category prompt appends", () => {
     const generic = OPENAI_CATEGORIES.find((c) => c.name === "unspecified-high")?.promptAppend
     for (const id of ASTRA_IDS)
       expect(resolveUnspecifiedHighCategoryPromptAppend(id)).toBe(UNSPECIFIED_HIGH_CATEGORY_PROMPT_APPEND_GPT_6_ASTRA)
-    for (const id of ["openai/gpt-5.6-sol", "anthropic/claude-opus-5-5", "zai-coding-plan/glm-5.3", undefined])
+    for (const id of [...GPT_5_IDS, "anthropic/claude-opus-5-6", "zai-coding-plan/glm-5.3", undefined])
       expect(resolveUnspecifiedHighCategoryPromptAppend(id)).toBe(generic)
   })
 })

@@ -128,7 +128,7 @@ export function collectPendingBuiltinAgents(input: {
       config = { ...config, variant: resolvedVariant }
     }
 
-    if (agentName === "librarian") {
+    if (agentName === "explore") {
       config = applyEnvironmentContext(config, directory, { disableOmoEnv })
     }
 

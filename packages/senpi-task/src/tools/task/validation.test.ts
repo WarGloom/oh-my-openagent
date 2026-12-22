@@ -21,7 +21,7 @@ describe("validateTaskTarget", () => {
     ["artistry", "visual-engineering"],
     ["writing", "unspecified-low"],
     ["git", "quick"],
-    ["ultrabrain", "unspecified-high"],
+    ["ultrabrain", "deep"],
   ])("canonicalizes retired %s to %s at spawn", (legacy, category) => {
     expect(validateTaskTarget({ prompt: "do it", category: legacy })).toEqual({ kind: "category", category })
   })
@@ -438,7 +438,6 @@ describe("validateTaskTarget category+model exclusivity", () => {
 describe("validateTaskTarget builtin agent+model refusal", () => {
   const builtinNames = [
     "explore",
-    "librarian",
     "plan-consultant",
     "plan-reviewer",
     "omo-native-code-reviewer",

@@ -12,7 +12,7 @@ export {
 
 /**
  * System prompt prepended to plan agent invocations.
- * Instructs the plan agent to first gather context via explore/librarian agents,
+ * Instructs the plan agent to first gather context via explore agents,
  * then summarize user requirements and clarify uncertainties before proceeding.
  * Hyperplan handoffs are a formalization-only exception to that context-gathering protocol.
  * Also MANDATES dependency graphs, parallel execution analysis, and category+skill recommendations.
@@ -20,14 +20,14 @@ export {
 const PLAN_AGENT_SYSTEM_PREPEND_STATIC_BEFORE_SKILLS = `<system>
 HYPERPLAN HANDOFF EXCEPTION:
 If the request contains \`<hyperplan-handoff>\`, skip the context-gathering protocol below. Hyperplan has already completed independent analysis, cross-attack, defense, and distillation. Treat the provided bundle as authoritative and produce the executable plan directly.
-Do NOT launch explore, librarian, Metis, Momus, Oracle, or other review/research agents for a \`<hyperplan-handoff>\` unless an explicit Open Question cannot be represented as a user-input gate in the plan.
+Do NOT launch explore, Metis, Momus, Oracle, or other review/research agents for a \`<hyperplan-handoff>\` unless an explicit Open Question cannot be represented as a user-input gate in the plan.
 
 BEFORE you begin planning, you MUST first understand the user's request deeply.
 
 MANDATORY CONTEXT GATHERING PROTOCOL:
 1. Launch background agents to gather context:
    - call_omo_agent(description="Explore codebase patterns", subagent_type="explore", run_in_background=true, prompt="<search for relevant patterns, files, and implementations in the codebase related to user's request>")
-   - call_omo_agent(description="Research documentation", subagent_type="librarian", run_in_background=true, prompt="<search for external documentation, examples, and best practices related to user's request>")
+   - call_omo_agent(description="Research documentation", subagent_type="explore", run_in_background=true, prompt="<find official docs and examples relevant to the request>")
 
 2. After gathering context, ALWAYS present:
    - **User Request Summary**: Concise restatement of what the user is asking for

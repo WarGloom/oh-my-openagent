@@ -123,12 +123,12 @@ test("scoped native activity follows selected root and child agents and clears o
       sessionId: "lead",
     })
     const childChanged = stream.next()
-    selected.set("child", "Librarian")
-    fake.emit({ type: "session.agent.selected", data: { sessionID: "child", agent: "Librarian" } })
+    selected.set("child", "Explore")
+    fake.emit({ type: "session.agent.selected", data: { sessionID: "child", agent: "Explore" } })
     await childChanged
     expect(await stream.next()).toMatchObject({ value: { data: { sessionIDs: ["lead"] } } })
     expect((await dashboard.get({ sessionID: "lead" }))?.activity.agents[1]).toEqual({
-      name: "librarian",
+      name: "explore",
       status: "busy",
       sessionId: "child",
     })

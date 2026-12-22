@@ -75,9 +75,13 @@ describe("generateModelConfig", () => {
       )
       expect(unsupportedEntries).toEqual([])
       expect(result.agents?.momus).toEqual({
-        model: "github-copilot/claude-opus-5.5",
+        model: "github-copilot/claude-opus-5.6",
         variant: "max",
         fallback_models: [
+          {
+            model: "github-copilot/claude-opus-5.5",
+            variant: "max",
+          },
           {
             model: "github-copilot/gemini-3.1-pro-preview",
             variant: "high",
@@ -119,7 +123,7 @@ describe("generateModelConfig", () => {
       const result = generateModelConfig(config)
 
       // #then Bailian is limited to compatible utility routes
-      expect(result.agents?.librarian?.model).toBe("bailian-coding-plan/qwen3.7-plus")
+      expect(result.agents?.librarian).toBeUndefined()
       expect(result.agents?.explore?.model).toBe("bailian-coding-plan/qwen3.7-plus")
       expect(result.agents?.hephaestus).toBeUndefined()
     })
@@ -224,7 +228,7 @@ describe("generateModelConfig", () => {
       const result = generateModelConfig(config)
 
       // #then
-      expect(result.agents?.sisyphus?.model).toBe("anthropic/claude-opus-5-5")
+      expect(result.agents?.sisyphus?.model).toBe("anthropic/claude-opus-5-6")
     })
 
     test("Sisyphus is created when multiple fallback providers are available", () => {
@@ -241,7 +245,7 @@ describe("generateModelConfig", () => {
       const result = generateModelConfig(config)
 
       // #then
-      expect(result.agents?.sisyphus?.model).toBe("anthropic/claude-opus-5-5")
+      expect(result.agents?.sisyphus?.model).toBe("anthropic/claude-opus-5-6")
     })
 
     test("Sisyphus resolves to gpt-5.6-sol medium when only OpenAI is available", () => {

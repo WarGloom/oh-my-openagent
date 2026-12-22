@@ -44,7 +44,6 @@ function formatDisabledDirectSubagentTypeHints(): string {
 // can extract names via /Available agent types.*?:\n((?:- [\w][\w-]*:.*\n?)+)/s.
 export const BUILTIN_SUBAGENT_TYPES: readonly BuiltinSubagentType[] = [
   { name: "explore", description: "Contextual grep for codebases" },
-  { name: "librarian", description: "External docs/code search via GitHub and Context7" },
   { name: "oracle", description: "Read-only consultation for architecture and hard debugging" },
   { name: "multimodal-looker", description: "PDF/image/video analysis" },
   { name: "metis", description: "Pre-planning consultant for scope clarification and ambiguity analysis" },

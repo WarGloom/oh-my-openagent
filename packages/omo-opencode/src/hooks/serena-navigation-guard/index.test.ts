@@ -285,7 +285,7 @@ describe("serena-navigation-guard", () => {
 
   test("does not enforce for excluded agents", async () => {
     const hook = createSerenaNavigationGuardHook({ client: { session: { messages: messagesMock } } })
-    updateSessionAgent(sessionID, "librarian")
+    updateSessionAgent(sessionID, "explore")
 
     await expect(
       hook["tool.execute.before"](

@@ -1,5 +1,5 @@
 import { tool, type PluginInput, type ToolDefinition } from "@opencode-ai/plugin"
-import { ALLOWED_AGENTS, CALL_OMO_AGENT_DESCRIPTION } from "./constants"
+import { CALL_OMO_AGENT_DESCRIPTION } from "./constants"
 import type { CallOmoAgentArgs, ToolContextWithMetadata } from "./types"
 import type { BackgroundManager } from "../../features/background-agent"
 import type { ModelFallbackControllerAccessor } from "../../hooks/model-fallback"
@@ -119,19 +119,12 @@ export function createCallOmoAgent(
   modelFallbackControllerAccessor?: ModelFallbackControllerAccessor,
   loadAllowedProviders: () => readonly string[] | undefined = () => undefined,
 ): ToolDefinition {
-  const agentDescriptions = ALLOWED_AGENTS.map((name) => `- ${name}: Specialized agent for ${name} tasks`).join("\n")
-  const description = CALL_OMO_AGENT_DESCRIPTION.replace("{agents}", agentDescriptions)
-
   return tool({
-    description,
+    description: CALL_OMO_AGENT_DESCRIPTION,
     args: {
       description: tool.schema.string().describe("A short (3-5 words) description of the task"),
-      prompt: tool.schema
-        .string()
-        .describe(
-          "Bounded research goal, expected evidence, relevant verified context, assumptions/unknowns, and sourced constraints. Use normal prose with spaces and exact identifiers; let the research agent choose its method unless the contract requires one.",
-        ),
-      subagent_type: tool.schema.string().describe("The agent to invoke. Only explore and librarian are allowed."),
+      prompt: tool.schema.string().describe("The task for the agent to perform"),
+      subagent_type: tool.schema.string().describe("Only explore is allowed."),
       run_in_background: tool.schema
         .boolean()
         .describe(
@@ -152,7 +145,7 @@ export function createCallOmoAgent(
       // Strip ZWSP and case-insensitive agent validation - allows "Explore", "EXPLORE", "explore" etc.
       const strippedAgentType = stripInvisibleAgentCharacters(args.subagent_type)
       if (!callableAgents.some((name) => name.toLowerCase() === strippedAgentType.toLowerCase())) {
-        return `Error: Invalid agent type "${args.subagent_type}". Only ${callableAgents.join(", ")} are allowed.`
+        return `Error: Invalid agent type "${args.subagent_type}". Only ${callableAgents.join(", ")} is allowed.`
       }
 
       const normalizedAgent = strippedAgentType.toLowerCase()
