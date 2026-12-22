@@ -532,7 +532,7 @@ release_migration_port() {
 	wait "$migration_socket_pid"
 }
 
-no_migration_contender() {
+no_contender() {
 	/usr/bin/python3 -I -c '
 import os, sys
 from pathlib import Path
@@ -551,15 +551,27 @@ for proc in Path("/proc").iterdir():
 ' "$binary"
 }
 
+# The executable fence stops new contenders. One that a window started before the fence closed can still take the free
+# port: it waits up to 15 seconds for it. Let such contenders exit, and hand over from one that already serves.
+clear_contenders() {
+	local attempt
+	for ((attempt = 0; attempt < 200; attempt++)); do
+		no_contender && return
+		stop_service || return
+		sleep 0.1
+	done
+	return 1
+}
+
 # Runs only after stop_service, so it starts a stopped service and has nothing to drain. Both paths pass on the handoff
 # the stop published; `service restart` would run a stop first, which discards it.
 restart_service() {
 	if [[ $operation != --detached-worker ]]; then
-		lab service start
+		lab_cli=$1 lab service start
 		return
 	fi
 	local started child current attempt
-	started=$(with_snapshot start "${1:-$binary}" "$registration") || return 1
+	started=$(with_snapshot start "$1" "$registration") || return 1
 	child=${started%% *}
 	printf 'Replacement PID %s started (%s)\n' "$child" "${started#* }"
 	replacement_pid=$child
@@ -593,8 +605,9 @@ printf '\n- Install checkpoint: OMO commit `%s`, host commit `%s`, host SHA-256 
 
 activation=0
 started_replacement=0
-host_swapped=0
-migration_fenced=0
+fenced=0
+staged_host=
+rollback_host=
 migration_socket_input=
 migration_tmp=
 replacement_pid=
@@ -609,7 +622,7 @@ rollback() {
 		fi
 		pair=$evidence/previous/application-state
 		[[ -d $pair ]] || pair="${migration_tmp:-$pair} (clone not validated)"
-		printf 'Migration may have run; do not enable the old host or restore data without reviewing writes. Pair: %s; candidate: %s\n' "$pair" "$migration_host" | tee -a "$evidence/failure.log" >&2
+		printf 'Migration may have run; do not enable the old host or restore data without reviewing writes. Pair: %s; candidate: %s\n' "$pair" "$staged_host" | tee -a "$evidence/failure.log" >&2
 		exit "$result"
 	fi
 	if ((activation)); then
@@ -632,45 +645,45 @@ rollback() {
 			fi
 			mv -T "$evidence/previous/$path" "$repo/$path" || restored=0
 		done
-		if ((host_swapped)); then
-			cp -p "$evidence/previous/host-opencode" "$binary.rollback.$stamp" && mv -T "$binary.rollback.$stamp" "$binary" || restored=0
-		fi
+		local current=
 		if (( ${migration_backup:-0} )); then
 			release_migration_port >>"$evidence/rollback.log" 2>&1
-			if ((restored)); then
-				local current
-				current=$(registered_pid 2>/dev/null) || current=
-				if [[ -n $current ]] && kill -0 "$current" 2>/dev/null; then
-					# No candidate was started. Do not stop a contender that won the port on abort.
-					chmod --reference="$rollback_host" "$binary"
-					restored=0
-				else
-					restart_service "$rollback_host" >>"$evidence/rollback.log" 2>&1 &&
-						mv -T "$rollback_host" "$binary" || restored=0
-				fi
-			fi
-		elif ((restored)); then
-			restart_service >>"$evidence/rollback.log" 2>&1 || restored=0
+			current=$(registered_pid 2>/dev/null) || current=
 		fi
+		if [[ -n $current ]] && kill -0 "$current" 2>/dev/null; then
+			# No candidate was started. Do not stop a contender that won the port on abort.
+			chmod --reference="$rollback_host" "$binary"
+			restored=0
+		else
+			# The fence stays closed until the old build is registered, so no window can take its place. Whatever the
+			# result, the old executable then opens again: without a service, a window has to be able to start one.
+			if ((restored)); then
+				restart_service "$rollback_host" >>"$evidence/rollback.log" 2>&1 || restored=0
+			fi
+			mv -T "$rollback_host" "$binary" || restored=0
+		fi
+		rm -f -- "$staged_host"
 		if [[ $operation == --detached-worker ]]; then cat "$evidence/rollback.log"; fi
 		printf 'Activation failed; exit=%s; restored=%s. Backups and candidates: %s\n' "$result" "$restored" "$evidence" | tee -a "$evidence/failure.log" >&2
-	elif (( ${migration_fenced:-0} )); then
+	elif ((fenced)); then
 		# Drain failed before the incumbent exited. Reopen the same image; do not touch the service.
 		chmod --reference="$rollback_host" "$binary" || printf 'Could not restore the old executable mode.\n' >&2
+		rm -f -- "$staged_host" "$rollback_host"
 	fi
 	exit "$result"
 }
 trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
+staged_host=$binary.staged.$stamp
+rollback_host=$binary.rollback.$stamp
+[[ -f $binary && ! -L $binary && -x $binary ]] || fail 'Activation requires the canonical executable to be open for normal use.'
+[[ ! -e $staged_host && ! -L $staged_host && ! -e $rollback_host && ! -L $rollback_host ]] || fail 'Host staging path already exists.'
 if ((migration_backup)); then
 	migration_data=/home/nikita/.local/share/opencode
-	migration_host=$binary.staged.$stamp
-	rollback_host=$binary.rollback.$stamp
 	command -v sqlite3 >/dev/null || fail 'sqlite3 is required for migration backup.'
 	[[ ! -e $evidence/previous/application-state && ! -L $evidence/previous/application-state ]] || fail 'Migration backup destination already exists.'
-	[[ -f $binary && ! -L $binary && -x $binary ]] || fail 'Migration requires the canonical executable to be open for normal use.'
-	[[ ! -e $migration_host && ! -L $migration_host && ! -e $rollback_host && ! -L $rollback_host ]] || fail 'Migration host staging path already exists.'
 	for entry in "${service_env[@]}"; do
 		case $entry in OPENCODE_DB=*|OPENCODE_DISABLE_CHANNEL_DB=1|OPENCODE_DISABLE_CHANNEL_DB=true) fail 'Migration requires the standard channel database.' ;; esac
 	done
@@ -678,16 +691,19 @@ if ((migration_backup)); then
 		jq -e '((.env // {}) | (has("OPENCODE_DB") or has("OPENCODE_DISABLE_CHANNEL_DB")) | not)' "$lab_config/service-local.json" >/dev/null ||
 			fail 'Saved service configuration must use the standard channel database.'
 	fi
-	cp -p --reflink=always "$evidence/candidate/host-opencode" "$migration_host"
-	cp -p --reflink=always "$evidence/previous/host-opencode" "$rollback_host"
 	[[ $(registered_pid) == "$4" && $(digest "/proc/$4/exe") == "$installed_host_hash" ]] || fail 'Incumbent changed before the migration fence.'
-	# Reconnecting TUIs exec the canonical image, not their old in-memory code. The incumbent
-	# keeps its mapped image. Use only the verified private paths until the election is complete.
-	migration_fenced=1
-	chmod a-x "$binary"
 	migration_cli=$rollback_host
 	lab() { with_snapshot launcher "" "${lab_cli:-$migration_cli}" "$@"; }
+else
+	lab_cli=$staged_host
 fi
+cp -p --reflink=auto "$evidence/candidate/host-opencode" "$staged_host"
+cp -p --reflink=auto "$evidence/previous/host-opencode" "$rollback_host"
+# A window that loses the service starts one from the canonical image within milliseconds, with its own environment and
+# control group. Without execute permission that start fails and the window retries every second, until it finds the
+# replacement. The incumbent keeps its mapped image. Only the verified private paths run until activation completes.
+fenced=1
+chmod a-x "$binary"
 printf 'Handing off and stopping %s service after its model responses in flight (up to %ss), then installing verified artifacts.\n' "$profile" "$drain_seconds"
 old_pid=$(registered_pid 2>/dev/null) || old_pid=
 if ! stop_service >"$evidence/stop.log" 2>&1; then
@@ -706,16 +722,11 @@ if ((migration_backup)); then
 	fi
 	reserve_migration_port || fail 'Cannot reserve the service port; another contender may already own it.'
 	create_migration_backup
+else
+	clear_contenders >>"$evidence/stop.log" 2>&1 || fail 'A service that a window started did not stop; retry activation.'
 fi
 identity
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
-if (( ! migration_backup )) && [[ $installed_host_hash != "$host_hash" ]]; then
-	[[ ! -e $binary.staged.$stamp && ! -L $binary.staged.$stamp ]] || fail 'Host staging path already exists.'
-	cp -p "$evidence/candidate/host-opencode" "$binary.staged.$stamp"
-	host_swapped=1
-	mv -T "$binary.staged.$stamp" "$binary"
-	installed_host_hash=$host_hash
-fi
 for path in "${paths[@]}"; do
 	moved+=("$path")
 	mv -T "$repo/$path" "$evidence/previous/$path"
@@ -724,21 +735,21 @@ done
 
 printf 'Starting replacement service; evidence: %s\n' "$evidence"
 if ((migration_backup)); then
-	no_migration_contender || fail 'An already-executed incumbent contender is still waiting to bind; retry activation.'
+	no_contender || fail 'An already-executed incumbent contender is still waiting to bind; retry activation.'
 	release_migration_port || fail 'Lost the managed-service reservation during backup.'
-	migration_cli=$migration_host
+	migration_cli=$staged_host
 fi
 started_replacement=1
 if ((migration_backup)); then
-	if ! restart_service "$migration_host" >"$evidence/restart.log" 2>&1; then
+	if ! restart_service "$staged_host" >"$evidence/restart.log" 2>&1; then
 		cat "$evidence/restart.log"
 		fail 'Migration candidate did not take ownership.'
 	fi
 	cat "$evidence/restart.log"
 elif [[ $operation == --detached-worker ]]; then
-	restart_service 2>&1 | tee "$evidence/restart.log"
+	restart_service "$staged_host" 2>&1 | tee "$evidence/restart.log"
 else
-	restart_service >"$evidence/restart.log" 2>&1
+	restart_service "$staged_host" >"$evidence/restart.log" 2>&1
 fi
 running_matches() {
 	pid=$(registered_pid) || return 1
@@ -746,7 +757,7 @@ running_matches() {
 }
 running_matches || fail 'Running V2 executable does not match the installed host.'
 if ((migration_backup)); then
-	[[ $pid == "$replacement_pid" && $(readlink "/proc/$pid/exe") == "$migration_host" ]] || fail 'Migration candidate lost ownership.'
+	[[ $pid == "$replacement_pid" && $(readlink "/proc/$pid/exe") == "$staged_host" ]] || fail 'Migration candidate lost ownership.'
 fi
 identity
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
@@ -823,11 +834,10 @@ try {
 ' 2>&1 | tee "$evidence/activation-check.log" || fail 'OMO plugin activation was not verified.'
 unset password
 [[ $(sha256sum "$config_file" "$lab_config/cli.json") == "$config_before" ]] || fail 'Activation changed lab configuration.'
-if ((migration_backup)); then
-	verify_migration_backup
-	[[ $(registered_pid) == "$replacement_pid" ]] || fail 'Migration candidate lost ownership before publication.'
-	mv -T "$migration_host" "$binary"
-fi
+if ((migration_backup)); then verify_migration_backup; fi
+[[ $(registered_pid) == "$pid" ]] || fail 'The replacement lost ownership before publication.'
+mv -T "$staged_host" "$binary"
 activation=0
-migration_fenced=0
+fenced=0
+rm -f -- "$rollback_host"
 printf 'Installed OMO %s using host %s; receipt and rollback: %s\n' "$omo_oid" "$host_oid" "$evidence"

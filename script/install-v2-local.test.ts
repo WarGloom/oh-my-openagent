@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -239,6 +239,7 @@ test("rollback stops a replacement that cannot drain without a drain and restore
     await mkdir(join(root, "evidence/failed"), { recursive: true })
     await writeFile(join(root, "repo/dist/index.js"), "replacement")
     await writeFile(join(root, "evidence/previous/dist/index.js"), "previous")
+    await writeFile(join(root, "host.rollback"), "previous host")
     // Only the rollback runs: the replacement's drain fails, as when its HTTP hangs or resumed sessions stay busy.
     const child = Bun.spawn(
       [
@@ -247,7 +248,8 @@ test("rollback stops a replacement that cannot drain without a drain and restore
         `
       root=$1
       service_pid=$2
-      activation=1 profile=port operation=install drain_seconds=600 unprotected=0 host_swapped=0 stamp=test
+      activation=1 profile=port operation=install drain_seconds=600 unprotected=0
+      binary=$root/host rollback_host=$root/host.rollback staged_host=$root/host.staged
       repo=$root/repo evidence=$root/evidence moved=(dist)
       registered_pid() { printf '%s\\n' "$service_pid"; }
       lab() {
@@ -275,6 +277,7 @@ test("rollback stops a replacement that cannot drain without a drain and restore
     ])
     expect(await readFile(join(root, "repo/dist/index.js"), "utf8")).toBe("previous")
     expect(await readFile(join(root, "evidence/failed/dist/index.js"), "utf8")).toBe("replacement")
+    expect(await readFile(join(root, "host"), "utf8")).toBe("previous host")
     expect(await readFile(join(root, "evidence/rollback.log"), "utf8")).toContain("stopping it without a drain")
     expect(stderr).toContain("restored=1")
   } finally {
@@ -291,7 +294,7 @@ async function runShell(script: string, ...args: string[]) {
     env: { PATH: "/usr/bin:/bin" },
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 3000,
+    timeout: 20_000,
   })
   const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()])
   return { code, stdout }
@@ -475,3 +478,164 @@ test("a replacement inherits the handoff its predecessor published, never a stal
     await rm(root, { recursive: true, force: true })
   }
 })
+
+const helpers = ["fail", "digest", "registered_pid", "with_snapshot"].map(
+  (name) => installer.match(new RegExp(`^${name}\\(\\) \\{(?:.*\\}$|\\n[\\s\\S]*?^\\}$)`, "m"))?.[0],
+)
+const serviceFunctions = installer.match(/^stop_service\(\) \{\n[\s\S]*?(?=^lab_config=)/m)?.[0]
+const activate = installer.match(/^activation=0\nstarted_replacement=0\n[\s\S]*/m)?.[0]
+
+// A host image is a copy of bash, so "IMAGE serve --service" runs this file from the home directory: the mode bits, the
+// process image and its command line are real. The directory "port" stands for the service port, which one process holds.
+const fakeService = `
+build=$(sha256sum "/proc/$$/exe" | cut -d ' ' -f 1)
+[[ -e $HOME/crash && $build == "$(<"$HOME/crash")" ]] && exit 1
+until mkdir "$HOME/port" 2>/dev/null; do
+  [[ $STARTER != earlier ]] && pid=$(jq -er .pid "$HOME/service.json" 2>/dev/null) && kill -0 "$pid" 2>/dev/null && exit 0
+  sleep 0.02
+done
+trap 'rm -f "$HOME/service.json"; rmdir "$HOME/port"; exit 0' TERM
+jq -n --arg build "$build" --arg starter "$STARTER" --arg handoff "\${OPENCODE_PTY_HANDOFF:-}" --argjson pid $$ \
+  '{id: "\\($pid)", url: "http://fixture", $pid, $build, $starter, $handoff}' >"$HOME/service.$$"
+mv "$HOME/service.$$" "$HOME/service.json"
+while :; do sleep 0.02; done
+`
+
+// An open window: it connects to the registered service, and starts one from the canonical image when there is none.
+const fakeWindow = `
+cd "$HOME"
+while :; do
+  if pid=$(jq -er .pid service.json 2>/dev/null) && kill -0 "$pid" 2>/dev/null; then
+    printf '%s' "$pid" >connected.tmp && mv connected.tmp connected
+  else
+    STARTER=window "$1" serve --service &
+    while kill -0 $! 2>/dev/null && [[ ! -e service.json ]]; do sleep 0.01; done
+    : >attempted
+  fi
+  sleep 0.02
+done
+`
+
+test.each([
+  ["succeeds", 0, "new"],
+  ["meets a service start from before the fence", 0, "new"],
+  ["starts a replacement that crashes", 1, "old"],
+  ["fails its verification", 1, "old"],
+  ["is terminated during its verification", 143, "old"],
+  ["cannot drain", 1, "old"],
+] as const)(
+  "an open window never takes the service from an activation that %s",
+  async (scenario, code, expected) => {
+    if (!snapshotTool || !rollback || !serviceFunctions || !activate || helpers.includes(undefined))
+      throw new Error("Installer activation section missing")
+    const root = await mkdtemp(join(tmpdir(), "install-v2-race-"))
+    const running: Bun.Subprocess[] = []
+    const registration = join(root, "service.json")
+    const service = () => Bun.file(registration).json()
+    const hash = async (path: string) =>
+      new Bun.CryptoHasher("sha256").update(await Bun.file(path).bytes()).digest("hex")
+    try {
+      // given an incumbent of the old build, a verified candidate, and an open window
+      const binary = join(root, "bin/opencode")
+      const evidence = join(root, "evidence")
+      for (const path of ["bin", "repo/dist", "evidence/candidate/dist", "evidence/previous", "evidence/failed"])
+        await mkdir(join(root, path), { recursive: true })
+      for (const path of ["bin/opencode", "evidence/previous/host-opencode", "evidence/candidate/host-opencode"])
+        await copyFile("/usr/bin/bash", join(root, path))
+      await appendFile(join(evidence, "candidate/host-opencode"), "new build")
+      const hashes = { old: await hash(binary), new: await hash(join(evidence, "candidate/host-opencode")) }
+      await writeFile(join(root, "repo/dist/index.js"), "old")
+      await writeFile(join(evidence, "candidate/dist/index.js"), "new")
+      await writeFile(join(root, "serve"), fakeService)
+      await writeFile(join(root, "cli.json"), "{}")
+      if (scenario === "starts a replacement that crashes") await writeFile(join(root, "crash"), hashes.new)
+      const env = { HOME: root, PATH: "/usr/bin:/bin" }
+      const quiet = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const
+      running.push(
+        Bun.spawn([binary, "serve", "--service"], { ...quiet, cwd: root, env: { ...env, STARTER: "installer" } }),
+      )
+      running.push(Bun.spawn(["/bin/bash", "-c", fakeWindow, "window", binary], { ...quiet, env }))
+      const connected = `for _ in $(seq 500); do
+        [[ -e $1/connected && $(<"$1/connected") == "$(jq .pid "$1/service.json" 2>/dev/null)" ]] && exit 0
+        sleep 0.02
+      done; exit 1`
+      expect((await runShell(connected, root)).code).toBe(0)
+      const incumbent = await service()
+      // This start still waits for the port when the incumbent stops, as one from an unresponsive incumbent does.
+      if (scenario === "meets a service start from before the fence")
+        running.push(
+          Bun.spawn([binary, "serve", "--service"], { ...quiet, cwd: root, env: { ...env, STARTER: "earlier" } }),
+        )
+
+      // when the shipped activation section runs
+      const result = await runShell(
+        `
+        set -Eeuo pipefail
+        root=$1 scenario=$2 host_hash=$3
+        binary=$root/bin/opencode repo=$root/repo evidence=$root/evidence ws=$root canonical_repo=$root
+        registration=$root/service.json activation_url=http://fixture
+        operation=--detached-worker profile=port stamp=test paths=(dist)
+        drain_seconds=600 unprotected=0 migration_backup=0 lab_cli= omo_oid=omo host_oid=host
+        ${helpers.join("\n")}
+        ${snapshotTool}
+        installed_host_hash=$(digest "$binary")
+        identity() { [[ $(digest "$binary") == "$installed_host_hash" ]] || fail 'Installed host changed.'; }
+        lab_config=$root config_file=$root/cli.json
+        config_before=$(sha256sum "$config_file" "$lab_config/cli.json")
+        (cd "$evidence/candidate" && sha256sum dist/index.js) >"$evidence/artifacts.sha256"
+        mapfile -d '' -t service_env <"/proc/$(registered_pid)/environ"
+        # A command of the CLI image. A stop returns only after the window noticed it and tried to start a service.
+        lab() {
+          local pid
+          [[ -x \${lab_cli:-$binary} ]] || return 126
+          [[ $2 != get ]] || { printf 'credential'; return; }
+          [[ $scenario != 'cannot drain' ]] || return 1
+          pid=$(registered_pid) || return 0
+          jq -c '{source: {id, pid, url}, handoff: {ticket: .id}, expiresAt: 9999999999999}' "$registration" >"$registration.pty-handoff"
+          rm -f "$root/attempted"
+          kill "$pid"
+          for _ in $(seq 500); do [[ ! -e $root/attempted && ! -e $registration ]] || return 0; sleep 0.01; done
+          return 1
+        }
+        bun() {
+          cat >/dev/null
+          case $scenario in
+          'fails its verification') return 1 ;;
+          'is terminated during its verification') kill -TERM $$ ;;
+          esac
+        }
+        ${serviceFunctions}
+        ${activate}
+      `,
+        root,
+        scenario,
+        hashes.new,
+      )
+
+      // then the service runs the expected build with the captured environment, and the window follows it
+      expect(result.code).toBe(code)
+      const current = await service()
+      expect(current).toMatchObject({ build: hashes[expected], starter: "installer" })
+      if (scenario === "cannot drain") expect(current.pid).toBe(incumbent.pid)
+      else expect(JSON.parse(current.handoff)).toHaveProperty("ticket")
+      if (scenario === "succeeds") expect(JSON.parse(current.handoff)).toEqual({ ticket: String(incumbent.pid) })
+      expect((await runShell(connected, root)).code).toBe(0)
+      // and the canonical executable is that build, opens again, and is the only one left
+      expect(await hash(binary)).toBe(hashes[expected])
+      expect((await stat(binary)).mode & 0o111).toBe(0o111)
+      expect(await readdir(join(root, "bin"))).toEqual(["opencode"])
+      expect(await readFile(join(root, "repo/dist/index.js"), "utf8")).toBe(expected)
+    } finally {
+      running[1]?.kill()
+      await running[1]?.exited
+      await runShell(
+        `pid=$(jq -er .pid "$1/service.json") && kill "$pid" && while kill -0 "$pid"; do sleep 0.02; done`,
+        root,
+      )
+      for (const child of running) child.kill("SIGKILL")
+      await Promise.all(running.map((child) => child.exited))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  60_000,
+)
