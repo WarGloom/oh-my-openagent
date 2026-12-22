@@ -8,6 +8,10 @@ import { createDelegateTask } from "../tools/delegate-task/tools"
 import { subscribeTaskLifecycle, type TaskLifecycleEvent } from "../features/background-agent/task-lifecycle"
 import * as ledger from "../tools/delegate-task/jev-routing-ledger"
 import "../tools/delegate-task/jev-routing-context"
+import { TeamModeConfigSchema } from "../config/schema/team-mode"
+import { reconcileTeamBackgroundOutcome } from "../features/team-mode/team-runtime/background-member-outcome"
+import { updateMemberInRuntimeState } from "../features/team-mode/team-runtime/provision-member"
+import { createRuntimeState, loadRuntimeState } from "../features/team-mode/team-state-store/store"
 import { unsafeTestValue } from "../../../../test-support/unsafe-test-value"
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -389,6 +393,70 @@ describe("native subagent consumer", () => {
     expect(
       events.filter((event) => event.event === "attempt" && event.childSessionId !== null).map((event) => event.cause),
     ).toEqual(["initial", "continuation"])
+  })
+
+  it("a launch that fails before its session is bound leaves an errored member and a cancelled admission", async () => {
+    // given
+    const f = await fixture()
+    const config = TeamModeConfigSchema.parse({ base_dir: f.input.directory, enabled: true })
+    const { teamRunId } = await createRuntimeState(
+      {
+        version: 1,
+        name: "team",
+        createdAt: 1,
+        leadAgentId: "worker",
+        members: [
+          { kind: "subagent_type", name: "worker", backendType: "in-process", subagent_type: "worker", isActive: true },
+        ],
+      },
+      "parent",
+      "project",
+      config,
+    )
+    const terminal = Promise.withResolvers<void>()
+    const publication = Promise.withResolvers<void>()
+    const manager = new BackgroundManager({
+      pluginContext: f.input,
+      config: { defaultConcurrency: 1 },
+      nativeJobs: f.createJobs(),
+      nativeLifecycle: { save: async () => {}, notify: async () => {} },
+      onTaskTerminal: async (outcome) => {
+        await reconcileTeamBackgroundOutcome(outcome, config, () => true)
+        terminal.resolve()
+      },
+      preserveSessionsOnShutdown: true,
+    })
+    cleanups.push(() => manager.shutdown())
+    await manager.restoreNativeJobs()
+    const task = await manager.launch({
+      ...f.launch("provision"),
+      teamRunId,
+      nativeCompletion: "none",
+      nativeInvocation: {
+        kind: "tool",
+        agent: "parent-agent",
+        messageID: "message",
+        toolCallID: "provision",
+        team: { teamRunID: teamRunId, member: "worker" },
+      },
+      onSessionCreated: () => publication.promise,
+    })
+    const { sessionId, nativeAdmissionID } = task
+    if (!sessionId || !nativeAdmissionID) throw new Error("native preparation missing")
+    await updateMemberInRuntimeState(
+      teamRunId,
+      "worker",
+      (member) => ({ ...member, sessionId, status: "running" }),
+      config,
+    )
+    // when
+    publication.reject(new Error("Timed out acquiring lock"))
+    await terminal.promise
+    // then
+    expect(f.starts).toEqual([])
+    expect(manager.findBySession(sessionId)).toMatchObject({ id: task.id, sessionId, status: "error" })
+    expect((await loadRuntimeState(teamRunId, config)).members[0]?.status).toBe("errored")
+    expect(f.rows.get(nativeAdmissionID)?.status).toBe("cancelled")
   })
 
   it("native completion settles before terminal evidence returns", async () => {

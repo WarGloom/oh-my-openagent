@@ -1108,7 +1108,13 @@ export class BackgroundManager {
                 }
                 continue
               }
-              await this.nativeJobs.cancel(item.task)
+              // A failed cancellation must not hide the launch failure from the parent or stop the queue.
+              await this.nativeJobs.cancel(item.task).catch((cancelError: unknown) =>
+                log("[background-agent] Failed to cancel native admission after start error:", {
+                  taskId: item.task.id,
+                  error: String(cancelError),
+                }),
+              )
             } else await this.abortSessionWithLogging(item.task.sessionId, "startTask error cleanup")
           }
 

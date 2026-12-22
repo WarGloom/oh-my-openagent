@@ -191,6 +191,8 @@ export function finalizeAttempt(
   attempt.error = error
 
   if (task.currentAttemptID === attemptID) {
+    // Native preparation gives the task its session before the attempt is bound to it.
+    attempt.sessionId ??= task.sessionId
     projectTaskFromCurrentAttempt(task)
   }
   if (task.decisionId && !alreadyEmitted && !attempt.lifecycleDetached) {
