@@ -263,7 +263,6 @@ Conditional:
 Rejected for Team Mode:
 
 - `oracle`
-- `librarian`
 - `explore`
 - `multimodal-looker`
 - `metis`
