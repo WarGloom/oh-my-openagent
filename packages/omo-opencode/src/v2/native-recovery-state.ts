@@ -24,6 +24,8 @@ type NativeRecoveryState = {
   readonly promptParams: Set<string>
   readonly contentFilterHandoffs: Map<string, { readonly from: string; readonly to: string }>
   readonly contentFilterPending: Map<string, Promise<boolean>>
+  /** Connection key to model to reset time. Every plugin instance in the process shares the provider accounts. */
+  readonly exhaustedQuotas: Map<string, Map<string, number>>
 }
 
 const processState: typeof globalThis & { __omoNativeRecovery?: NativeRecoveryState } = globalThis
@@ -33,6 +35,7 @@ export const nativeRecoveryState: NativeRecoveryState = previousRecoveryState
       fallbackPasses: previousRecoveryState.fallbackPasses ?? new Map(),
       contentFilterHandoffs: previousRecoveryState.contentFilterHandoffs ?? new Map(),
       contentFilterPending: previousRecoveryState.contentFilterPending ?? new Map(),
+      exhaustedQuotas: previousRecoveryState.exhaustedQuotas ?? new Map(),
     })
   : {
       states: new Map(),
@@ -43,6 +46,7 @@ export const nativeRecoveryState: NativeRecoveryState = previousRecoveryState
       promptParams: new Set(),
       contentFilterHandoffs: new Map(),
       contentFilterPending: new Map(),
+      exhaustedQuotas: new Map(),
     }
 processState.__omoNativeRecovery = nativeRecoveryState
 

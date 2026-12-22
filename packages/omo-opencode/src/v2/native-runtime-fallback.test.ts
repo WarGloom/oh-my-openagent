@@ -21,7 +21,7 @@ import { createV2Setup } from "./create-v2-setup"
 import { createFakePluginContext } from "./fake-plugin-context"
 import { bindNativeRuntimeFallback, installNativeRuntimeFallback } from "./native-runtime-fallback"
 import { createSessionTracker } from "./session-tracker"
-import { forgetNativeRecovery } from "./native-recovery-state"
+import { forgetNativeRecovery, nativeRecoveryState } from "./native-recovery-state"
 import { clearAllSessionPromptParams, getSessionPromptParams } from "../shared/session-prompt-params-state"
 import type {
   V2HttpResponseHookEvent,
@@ -40,6 +40,7 @@ const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   SessionCategoryRegistry.clear()
+  nativeRecoveryState.exhaustedQuotas.clear()
   clearAllSessionPromptParams()
 })
 
@@ -62,15 +63,19 @@ function fixture(
   history: readonly V2SessionMessage[] = [],
   model: V2ModelRef | null = first,
   models: readonly V2ModelInfo[] = [],
+  sessionAgent: string | undefined = "sisyphus",
 ) {
   let connection: string | undefined = "a"
   let failConnection = false
   const fake = createFakePluginContext({
-    sessionAgent: "sisyphus",
+    sessionAgent: sessionAgent || undefined,
     sessionInfo: { model: model ?? undefined },
     sessionMessages: history,
     models,
-    providers: [{ id: "anthropic", name: "anthropic", activation: "enabled", integrationID: "custom-anthropic" }],
+    providers: [
+      { id: "anthropic", name: "anthropic", activation: "enabled", integrationID: "custom-anthropic" },
+      { id: "meridian-agy", name: "meridian-agy", activation: "enabled" },
+    ],
     activeConnection: async (id) => {
       if (id !== "custom-anthropic") return undefined
       if (failConnection) throw new Error("connection unavailable")
@@ -520,6 +525,94 @@ describe("native runtime fallback", () => {
         model: { providerID: "anthropic", id: "third", variant: undefined },
       },
     ])
+  })
+
+  test("skips every model of an exhausted Antigravity quota in all sessions until the reported reset", async () => {
+    // given
+    const clock = installRuntimeFallbackTestClock(Date.parse("2026-12-22T10:58:07Z"))
+    cleanups.push(clock.restore)
+    const neon = { providerID: "meridian-agy", id: "gemini-4-neon-medium" }
+    const helium = { providerID: "meridian-agy", id: "gemini-helium-medium" }
+    const models = [
+      hostModel(neon.providerID, neon.id),
+      hostModel(helium.providerID, helium.id),
+      hostModel("meridian-agy", "claude-opus-5-5"),
+      hostModel("anthropic", "first"),
+    ]
+    const config = {
+      agents: {
+        sisyphus: { models: ["meridian-agy/gemini-4-neon-medium", "meridian-agy/gemini-helium-medium", "anthropic/first"] },
+      },
+      runtime_fallback: { cooldown_seconds: 0, restore_primary_after_cooldown: true },
+    }
+    const f = fixture(config, [], neon, models)
+    const other = fixture(config, [], helium, models)
+    await install(f)
+    await install(other)
+    // when: the first failure, with the Retry-After that Meridian caps at 24 hours
+    const event = await f.fake.triggerRetry(
+      retry(
+        {
+          type: "provider.rate-limit",
+          status: 429,
+          message:
+            "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 58h41m21s.",
+          retryAfterMs: 86_400_000,
+        },
+        { attempt: 2, model: neon, decision: { retry: true, delay: 900_000 } },
+      ),
+    )
+    // then
+    expect(event.decision).toEqual({ retry: true, delay: 0 })
+    expect(f.fake.sessionCalls).toEqual([
+      { kind: "switchModel", sessionID: "ses_main", model: { ...first, variant: undefined } },
+    ])
+    const exhausted = new Set(["meridian-agy/gemini-4-neon-medium", "meridian-agy/gemini-helium-medium"])
+    expect(await getNativeUnavailableModels(other.input.client)).toEqual(exhausted)
+    // an existing session on a sibling model leaves it before a request is sent
+    await other.fake.triggerPrompt({ sessionID: "ses_other", messageID: "msg_other", prompt: { text: "next" } })
+    expect(other.fake.sessionCalls).toEqual([
+      { kind: "switchModel", sessionID: "ses_other", model: { ...first, variant: undefined } },
+    ])
+    await clock.advanceBy(58 * 3_600_000)
+    expect(await getNativeUnavailableModels(other.input.client)).toEqual(exhausted)
+    await clock.advanceBy(42 * 60_000)
+    expect(await getNativeUnavailableModels(other.input.client)).toEqual(new Set())
+    await other.fake.triggerPrompt({ sessionID: "ses_other", messageID: "msg_reset", prompt: { text: "next" } })
+    expect(other.fake.sessionCalls.at(-1)).toEqual({
+      kind: "switchModel",
+      sessionID: "ses_other",
+      model: { ...helium, variant: undefined },
+    })
+  })
+
+  test("recovers after the request fails when the prompt could not leave an exhausted model", async () => {
+    // given: a session without an agent has no chain until the retry event names the default agent
+    const history: V2SessionMessage[] = [{ id: "msg_one", type: "user", text: "work", time: { created: 1 } }]
+    const f = fixture(undefined, history, first, [], "")
+    await install(f)
+    const error = { type: "provider.quota", message: "quota exceeded", retryAfterMs: 3_600_000 }
+    await f.fake.triggerRetry(retry(error, { sessionID: "ses_other" }))
+    await f.fake.context.session.switchModel({ sessionID: "ses_main", model: first })
+    await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_one", prompt: { text: "work" } })
+    const before = f.fake.sessionCalls.length
+    // when
+    const event = await f.fake.triggerRetry(retry(error, { attempt: 2 }))
+    // then
+    expect(event.decision).toEqual({ retry: true, delay: 0 })
+    expect(f.fake.sessionCalls.slice(before)).toEqual([
+      { kind: "switchModel", sessionID: "ses_main", model: { ...second, variant: undefined } },
+    ])
+  })
+
+  test("does not share a quota failure that resets within minutes", async () => {
+    // given
+    const f = fixture()
+    await install(f)
+    // when
+    await f.fake.triggerRetry(retry({ type: "provider.quota", message: "quota exceeded", retryAfterMs: 60_000 }))
+    // then
+    expect(await getNativeUnavailableModels(f.input.client)).toEqual(new Set())
   })
 
   test("waits for the authoritative reset before restoring the primary model", async () => {

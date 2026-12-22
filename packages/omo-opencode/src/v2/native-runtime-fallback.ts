@@ -90,7 +90,7 @@ async function hostModels(context: V2PluginContext) {
     })
     return { providerID, id: modelID, variant: undefined }
   }
-  return { isAvailable, modelRef }
+  return { models, isAvailable, modelRef }
 }
 
 export async function installNativeRuntimeFallback(
@@ -109,7 +109,11 @@ export async function installNativeRuntimeFallback(
         providers.map(async (provider) => {
           try {
             const connection = await context.integration.connection?.active(provider.integrationID ?? provider.id)
-            if (!connection) return
+            if (!connection) {
+              // A provider configured with a static key, such as a local proxy, has no connection of its own.
+              connections.set(provider.id, `provider:${provider.id}`)
+              return
+            }
             switch (connection.type) {
               case "credential":
                 connections.set(provider.id, `credential:${connection.id}`)
@@ -176,6 +180,7 @@ export async function installNativeRuntimeFallback(
     if (session.parentID && (await context.readRequiredModel?.(event.sessionID)) !== undefined) return
     controller.capture(event.sessionID)
     const host = await hostModels(context)
+    let model = session.model
     await controller.restorePrimary(
       {
         sessionID: event.sessionID,
@@ -184,11 +189,30 @@ export async function installNativeRuntimeFallback(
         variant: session.model.variant === "default" ? undefined : session.model.variant,
       },
       async (payload) => {
-        if (!disposed)
-          await context.session.switchModel({
-            sessionID: event.sessionID,
-            model: host.modelRef(event.sessionID, payload),
-          })
+        if (disposed) return
+        model = host.modelRef(event.sessionID, payload)
+        await context.session.switchModel({ sessionID: event.sessionID, model })
+      },
+    )
+    const exhaustedUntil = await controller.exhaustedUntil(`${model.providerID}/${model.id}`)
+    if (disposed || exhaustedUntil === undefined) return
+    await recover(
+      {
+        sessionID: event.sessionID,
+        userMessageID: event.messageID,
+        agent: session.agent,
+        model: `${model.providerID}/${model.id}`,
+        variant: model.variant,
+        knownExhausted: true,
+        error: {
+          type: "provider.quota",
+          message: `Model quota is exhausted until ${new Date(exhaustedUntil).toISOString()}.`,
+          retryAfterMs: exhaustedUntil - Date.now(),
+        },
+      },
+      async (next) => {
+        if (disposed) return "declined"
+        await context.session.switchModel({ sessionID: event.sessionID, model: next })
       },
     )
   })
@@ -203,6 +227,7 @@ export async function installNativeRuntimeFallback(
       error: V2StructuredError
       attempt?: number
       hostExhausted?: boolean
+      knownExhausted?: boolean
       readonly onExhausted?: () => void
       readonly onProviderWindow?: (delay: number) => void
     },
@@ -222,7 +247,7 @@ export async function installNativeRuntimeFallback(
     const retryable = isRetryableError(error, controller.retryOnErrors)
     const details = {
       sessionID: input.sessionID,
-      source: input.attempt === undefined ? "terminal" : "retry",
+      source: input.knownExhausted ? "prompt" : input.attempt === undefined ? "terminal" : "retry",
       attempt: input.attempt,
       model: input.model,
       error: {
@@ -263,6 +288,9 @@ export async function installNativeRuntimeFallback(
       log("[runtime-fallback] Native recovery decision", { ...details, outcome: "left to V2's same-model retry" })
       return false
     }
+    const host = await hostModels(context)
+    if (errorType === "quota_exceeded" && input.model && !input.knownExhausted)
+      await controller.recordExhaustedQuota(input.model, error, host.models)
     const requiredModel = await context.readRequiredModel?.(input.sessionID)
     if (disposed) return false
     if (requiredModel !== undefined) {
@@ -270,8 +298,6 @@ export async function installNativeRuntimeFallback(
       log("[runtime-fallback] Native recovery decision", { ...details, outcome: "declined: required_model pin", requiredModel })
       return false
     }
-    const host = await hostModels(context)
-    if (disposed) return false
     if (input.hostExhausted && isRateLimit(input.error) && !host.isAvailable) return false
     const userMessageID =
       input.attempt === undefined

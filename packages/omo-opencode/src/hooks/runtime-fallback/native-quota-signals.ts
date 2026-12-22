@@ -1,4 +1,5 @@
 import parseDuration from "parse-duration"
+import { getRuntimeFallbackErrorEvidence, getRuntimeFallbackRetryAfterMs } from "@oh-my-opencode/model-core"
 
 type QuotaResponse = {
   readonly connectionKey?: string
@@ -11,9 +12,63 @@ const OPENAI_COUNTERS = ["requests", "tokens", "project-tokens"] as const
 const DURATION = /^(?:\d+(?:\.\d+)?(?:ms|us|µs|ns|h|m|s))+$/
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i
 
-export function createNativeQuotaSignals() {
-  const resets = new Map<string, Map<string, number>>()
+const RESETS_IN = /\bresets in ((?:\d+(?:\.\d+)?\s*[dhms]\s*)+)/
+const ANTIGRAVITY_QUOTA = /\bindividual quota reached\b/
+
+type QuotaResets = Map<string, Map<string, number>>
+
+/** The provider's reset time. The message wins over a shorter Retry-After, which Meridian caps at one day. */
+export function quotaResetMs(error: unknown): number | undefined {
+  const retryAfter = getRuntimeFallbackRetryAfterMs(error)
+  const stated = RESETS_IN.exec(getRuntimeFallbackErrorEvidence(error))?.[1]
+  const statedMs = stated === undefined ? null : parseDuration(stated)
+  return statedMs === null ? retryAfter : Math.max(retryAfter ?? 0, statedMs)
+}
+
+/**
+ * The models that share the failed model's quota. Antigravity counts one quota for its Gemini models and one for its
+ * Claude and GPT models; no other provider's scope is known, so only the failed model is included.
+ */
+export function modelsSharingQuota(
+  error: unknown,
+  failedModel: string,
+  models: ReadonlyArray<{ readonly providerID: string; readonly modelID: string }>,
+): string[] {
+  if (!ANTIGRAVITY_QUOTA.test(getRuntimeFallbackErrorEvidence(error))) return [failedModel]
+  const provider = failedModel.slice(0, failedModel.indexOf("/"))
+  const isGemini = (model: string) => model.startsWith(`${provider}/gemini-`)
+  const siblings = models
+    .filter((model) => model.providerID === provider)
+    .map((model) => `${provider}/${model.modelID}`)
+    .filter((model) => isGemini(model) === isGemini(failedModel))
+  return [...new Set([failedModel, ...siblings])]
+}
+
+function remember(resets: QuotaResets, connectionKey: string, model: string, reset: number): void {
+  const connection = resets.get(connectionKey) ?? new Map<string, number>()
+  connection.set(model, Math.max(connection.get(model) ?? 0, reset))
+  resets.set(connectionKey, connection)
+}
+
+function activeResets(resets: QuotaResets, connectionKey: string): ReadonlyMap<string, number> {
+  const now = Date.now()
+  const connection = resets.get(connectionKey)
+  if (!connection) return new Map()
+  for (const [model, reset] of connection) if (reset <= now) connection.delete(model)
+  if (connection.size === 0) resets.delete(connectionKey)
+  return connection
+}
+
+/** `exhausted` holds quotas that failed a request; it outlives this instance, so `clear` leaves it alone. */
+export function createNativeQuotaSignals(exhausted: QuotaResets = new Map()) {
+  const resets: QuotaResets = new Map()
   return {
+    exhaust(connectionKey: string, models: readonly string[], reset: number): void {
+      for (const model of models) remember(exhausted, connectionKey, model, reset)
+    },
+    exhaustedUntil(connectionKey: string, model: string): number | undefined {
+      return activeResets(exhausted, connectionKey).get(model)
+    },
     observe(event: QuotaResponse): void {
       if (!event.connectionKey || !event.response.ok) return
       const headers = event.response.headers
@@ -40,18 +95,13 @@ export function createNativeQuotaSignals() {
         }
       }
       if (reset === undefined) return
-      const model = `${event.model.providerID}/${event.model.id}`
-      const connection = resets.get(event.connectionKey) ?? new Map<string, number>()
-      connection.set(model, Math.max(connection.get(model) ?? 0, reset))
-      resets.set(event.connectionKey, connection)
+      remember(resets, event.connectionKey, `${event.model.providerID}/${event.model.id}`, reset)
     },
     unavailable(connectionKey: string): ReadonlySet<string> {
-      const now = Date.now()
-      const connection = resets.get(connectionKey)
-      if (!connection) return new Set()
-      for (const [model, reset] of connection) if (reset <= now) connection.delete(model)
-      if (connection.size === 0) resets.delete(connectionKey)
-      return new Set(connection.keys())
+      return new Set([
+        ...activeResets(resets, connectionKey).keys(),
+        ...activeResets(exhausted, connectionKey).keys(),
+      ])
     },
     clear(): void {
       resets.clear()

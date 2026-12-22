@@ -23,10 +23,12 @@ import { resolveFallbackBootstrapModel } from "./fallback-bootstrap-model"
 import type { FallbackState, HookDeps } from "./types"
 import { forgetNativeRecovery, nativeRecoveryState } from "../../v2/native-recovery-state"
 import { showFallbackToast } from "./fallback-retry-dispatcher"
-import { createNativeQuotaSignals } from "./native-quota-signals"
-import { getRuntimeFallbackRetryAfterMs } from "@oh-my-opencode/model-core"
+import { createNativeQuotaSignals, modelsSharingQuota, quotaResetMs } from "./native-quota-signals"
 import { firstResponseOverrideMs } from "./timeout-config"
 import { modelIdentity } from "./model-identity"
+
+/** A shorter quota reset stays with the failed session, like any other short limit. */
+const SHARED_QUOTA_RESET_MS = 15 * 60 * 1000
 
 const nativeClients = new WeakSet<object>()
 const nativeQuotaClients = new WeakMap<object, () => Promise<ReadonlySet<string>>>()
@@ -57,6 +59,11 @@ export type NativeFallbackInput = {
   readonly error: unknown
   /** Host model availability; a model it rejects is skipped like an unreachable V1 fallback. */
   readonly isAvailable?: (model: { providerID: string; modelID: string }) => boolean
+  /**
+   * No request failed: a prompt found its model on a quota that another request exhausted. Without another model the
+   * request still goes out, and its failure must be free to recover.
+   */
+  readonly knownExhausted?: boolean
   readonly onExhausted?: () => void
 }
 
@@ -86,7 +93,7 @@ function nativeModelChain(
 
 export function createNativeFallbackController(deps: HookDeps) {
   let active = false
-  const quota = createNativeQuotaSignals()
+  const quota = createNativeQuotaSignals(nativeRecoveryState.exhaustedQuotas)
   let currentConnections: () => Promise<ReadonlyMap<string, string>> = async () => new Map()
   let fallbackStore: NativeFallbackStore | undefined
   const saveStoredFallback = async (sessionID: string, state: FallbackState): Promise<void> => {
@@ -131,6 +138,8 @@ export function createNativeFallbackController(deps: HookDeps) {
     }
     return models
   }
+  const connectionOf = async (model: string): Promise<string | undefined> =>
+    (await currentConnections()).get(model.slice(0, model.indexOf("/")))
   const promptParamSessions = nativeRecoveryState.promptParams
   // Native sessions can start outside OMO's model resolver; retain their untried configured primary.
   const snapshots = new Map<string, HookDeps["pluginConfig"]>()
@@ -198,6 +207,25 @@ export function createNativeFallbackController(deps: HookDeps) {
       snapshots.clear()
     },
     observeQuota: quota.observe,
+    /** Keeps every session off the models that share an exhausted quota until its long reset. */
+    async recordExhaustedQuota(
+      model: string,
+      error: unknown,
+      hostModels: Parameters<typeof modelsSharingQuota>[2],
+    ): Promise<void> {
+      const resetMs = quotaResetMs(error)
+      if (resetMs === undefined || resetMs <= SHARED_QUOTA_RESET_MS) return
+      const reset = Date.now() + resetMs
+      const connection = await connectionOf(model)
+      if (!connection) return
+      const models = modelsSharingQuota(error, model, hostModels)
+      quota.exhaust(connection, models, reset)
+      log(`[${HOOK_NAME}] Quota exhausted`, { models, until: new Date(reset).toISOString() })
+    },
+    async exhaustedUntil(model: string): Promise<number | undefined> {
+      const connection = await connectionOf(model)
+      return connection === undefined ? undefined : quota.exhaustedUntil(connection, model)
+    },
     setCurrentConnections: (read: () => Promise<ReadonlyMap<string, string>>) => {
       currentConnections = read
     },
@@ -362,7 +390,7 @@ export function createNativeFallbackController(deps: HookDeps) {
       }
       nativeRecoveryState.states.set(input.sessionID, state)
       deps.sessionLastAccess.set(input.sessionID, Date.now())
-      const resetMs = getRuntimeFallbackRetryAfterMs(input.error)
+      const resetMs = quotaResetMs(input.error)
       if (resetMs !== undefined) {
         const identity = modelIdentity(currentModel) ?? currentModel
         const deadlines = (state.modelCooldownUntil ??= new Map())
@@ -398,7 +426,7 @@ export function createNativeFallbackController(deps: HookDeps) {
       const selected = prepareFallback(input.sessionID, state, entries.map(({ model }) => model), deps.config)
       if (!selected.success || !selected.newModel) {
         restoreFallbackState(state, snapshot)
-        if (!selected.maxAttemptsReached) pass.exhausted = true
+        if (!selected.maxAttemptsReached && !input.knownExhausted) pass.exhausted = true
         input.onExhausted?.()
         return false
       }
