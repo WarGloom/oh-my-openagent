@@ -761,7 +761,7 @@ printf '%s' "$password" | OMO_INSTALL_WORKSPACE="$ws" OMO_INSTALL_URL="$activati
 try {
 	const password = (await Bun.stdin.text()).trim()
 	if (!password) throw new Error("credential unavailable")
-	const signal = AbortSignal.timeout(120000)
+	const signal = AbortSignal.timeout(300000)
 	const { setTimeout } = await import("node:timers/promises")
 	const { z } = await import("zod")
 	const authorization = `Basic ${btoa(`opencode:${password}`)}`

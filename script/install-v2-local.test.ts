@@ -99,7 +99,7 @@ async function runActivation(replies: readonly Reply[], cwd = repo, profile: "po
   expect(stdout + stderr).not.toContain(credential)
   expect(stdout + stderr).not.toContain(btoa(`opencode:${credential}`))
   expect(child.signalCode).toBeNull()
-  expect(stdout + stderr).toContain('"requestedDeadline":120000')
+  expect(stdout + stderr).toContain('"requestedDeadline":300000')
   return { code, stdout: stdout.split("\n").filter((line) => line.startsWith("OMO activation check:")).join("\n"), stderr: stdout + stderr }
 }
 
