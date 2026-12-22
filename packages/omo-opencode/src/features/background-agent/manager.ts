@@ -863,7 +863,11 @@ export class BackgroundManager {
     if (previous) return { ...previous }
     const inFlight = this.nativeLaunches.get(taskID)
     if (inFlight) return inFlight
-    const launch = Promise.resolve().then(() => this.launchPrepared(input, taskID))
+    const launch = this.findFinishedTask(taskID).then((finished) => {
+      if (!finished) return this.launchPrepared(input, taskID)
+      this.adoptRetainedTask(finished)
+      return { ...finished }
+    })
     this.nativeLaunches.set(taskID, launch)
     try {
       return await launch
@@ -1473,6 +1477,11 @@ export class BackgroundManager {
     return this.tasks.get(id) ?? this.completedTaskArchive.get(id) ?? getRegisteredBackgroundTask(id)
   }
 
+  /** The stored record of a finished task that left memory, or that a restart did not adopt again. */
+  async findFinishedTask(id: string): Promise<BackgroundTask | undefined> {
+    return this.nativeLifecycle?.findFinished?.(id)
+  }
+
   claimSyncContinuation(sessionID: string, parentSessionID: string): (() => void) | undefined {
     if (isInternalPromptFenced(sessionID)) throw new Error(`Session ${sessionID} is stopped`)
     assertTeamSessionCanContinue(sessionID)
@@ -2019,7 +2028,8 @@ export class BackgroundManager {
     await this.notifyParentSession(task)
   }
 
-  async restoreNativeJobs(): Promise<void> {
+  /** `settled` tasks finished too long ago to track again; the host may still owe their parents a report. */
+  async restoreNativeJobs(settled: readonly BackgroundTask[] = []): Promise<void> {
     if (!this.nativeJobs) return
     try {
       await this.nativeJobs.restore([...this.tasks.values()], async (states) => {
@@ -2032,6 +2042,7 @@ export class BackgroundManager {
         for (const { task, receipt } of states) {
           task.concurrencyKey = undefined
           if (receipt.run && (receipt.status === "running" || receipt.status === "accepted")) {
+            if (!this.tasks.has(task.id)) this.adoptRetainedTask(task)
             const runKey = `${receipt.run.childSessionID}:${receipt.run.generation}`
             if (occupied.has(runKey)) continue
             occupied.add(runKey)
@@ -2058,7 +2069,7 @@ export class BackgroundManager {
           this.queuesByKey.set(key, queue)
           this.markPreStartDescendantReservation(task)
         }
-      })
+      }, settled)
       for (const task of this.tasks.values()) {
         if (task.nativeRun && task.status === "running") this.observeNativeTask(task)
       }

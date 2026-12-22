@@ -92,7 +92,7 @@ export async function fixture(
       const receipt: NativeSubagentReceipt = {
         admissionID: input.admissionID,
         parentSessionID: input.parentSessionID,
-        childSessionID: input.target.kind === "existing" ? input.target.sessionID : `child-${rows.size + 1}`,
+        childSessionID: input.target.kind === "existing" ? input.target.sessionID : `ses_child-${rows.size + 1}`,
         status: "prepared",
       }
       rows.set(input.admissionID, receipt)

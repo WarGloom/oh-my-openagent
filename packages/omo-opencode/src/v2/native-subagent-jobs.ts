@@ -273,21 +273,22 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
   async restore(
     tasks: readonly BackgroundTask[],
     reconciled: (states: readonly NativeRestoredTask[]) => Promise<void>,
+    settled: readonly BackgroundTask[] = [],
   ): Promise<void> {
     if (this.stopped) return
-    const receipts = await this.domain.reconcile().catch((error: unknown) => {
+    const reconciliation = await this.domain.reconcile().catch((error: unknown) => {
       log("[v2] Native subagent reconciliation failed", { severity: "error", error: String(error) })
       return []
     })
+    const receipts = new Map(reconciliation.map((entry) => [entry.admissionID, entry]))
     const states: NativeRestoredTask[] = []
-    for (const task of tasks) {
+    for (const task of [...tasks, ...settled]) {
       if (this.stopped) return
       const admissionID = task.nativeAdmissionID
       if (!admissionID) continue
       const receipt = await (async () => {
         try {
-          const found =
-            receipts.find((entry) => entry.admissionID === admissionID) ?? (await this.domain.get({ admissionID }))
+          const found = receipts.get(admissionID) ?? (await this.domain.get({ admissionID }))
           if (!found) throw new Error(`Native admission missing during restoration: ${task.nativeAdmissionID}`)
           return found
         } catch (error) {
@@ -312,14 +313,21 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
     }
     // `ready` finds an admission by scanning every admission, so replaying the reports of thousands of settled ones takes
     // minutes. Sweep them after restore returns, so that queued launches and continuations do not wait behind it.
-    void this.sweepSettled(states.filter((state) => !live(state)))
+    void this.sweepSettled(
+      states.filter((state) => !live(state)),
+      new Set(settled),
+    )
   }
 
-  private async sweepSettled(states: readonly NativeRestoredTask[]): Promise<void> {
+  private async sweepSettled(
+    states: readonly NativeRestoredTask[],
+    unowned: ReadonlySet<BackgroundTask>,
+  ): Promise<void> {
     try {
       for (const state of states) {
         if (this.stopped) return
-        await this.resumeRestored(state)
+        if (unowned.has(state.task)) await this.replay(state)
+        else await this.resumeRestored(state)
       }
     } catch (error) {
       log("[v2] Settled native admission sweep failed", { severity: "error", error: String(error) })
@@ -355,10 +363,16 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
         log("[v2] Skipped preparing a native generation that a continuation replaced", { taskID: task.id })
       }
     }
+    await this.replay({ task, receipt })
+  }
+
+  private async replay({ task, receipt }: NativeRestoredTask): Promise<void> {
+    const run = receipt.run
+    if (!run) return
     try {
       await this.domain.ready({ run })
     } catch (error) {
-      if (restored()) {
+      if (task.nativeRun?.generation === run.generation) {
         await this.failRecovery(task, error)
         return
       }

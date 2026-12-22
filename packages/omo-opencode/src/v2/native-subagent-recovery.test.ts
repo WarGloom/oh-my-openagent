@@ -222,7 +222,7 @@ describe("native recovery failure boundaries", () => {
     f.finish(previous.nativeAdmissionID ?? "")
     expect((await finished).status).toBe("completed")
     await beganNext
-    expect(f.starts).toEqual([previous.sessionId, "child-2"])
+    expect(f.starts).toEqual([previous.sessionId, "ses_child-2"])
   })
 
   it("resumes running children first and does not hold restore behind the settled sweep", async () => {

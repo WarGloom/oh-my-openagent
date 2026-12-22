@@ -25,12 +25,31 @@ function messageID(task: BackgroundTask, kind: string): string {
     .slice(0, 26)}`
 }
 
+function isFinished(task: BackgroundTask): boolean {
+  return task.status !== "running" && task.status !== "pending"
+}
+
+/** The host owns the reports of these runs, so a manager would only track them to clean them up again. */
+function finishedBeforeCleanupAge(task: BackgroundTask): boolean {
+  return (
+    isFinished(task) &&
+    task.nativeRun !== undefined &&
+    // Mailbox delivery finds a team member through its tracked task for as long as the team exists.
+    task.teamRunId === undefined &&
+    task.completedAt !== undefined &&
+    Date.now() - task.completedAt.getTime() > TERMINAL_TASK_TTL_MS
+  )
+}
+
 export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
   private manager?: BackgroundManager
   private readonly restored: Array<BackgroundTask & { readonly recoveryPrompt?: string }> = []
+  /** Child session to task, so that a lookup reads one record. */
+  private readonly taskIDs = new Map<string, string>()
   private readonly recovered = new Set<string>()
   private readonly idleBeforeSetup = new Set<string>()
   private readonly migrated: BackgroundTask[] = []
+  private settled: BackgroundTask[] = []
   private readonly removed = new Set<string>()
   private readonly delivered = new Map<string, string>()
   private readonly delivering = new Map<string, Promise<void>>()
@@ -51,6 +70,7 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
       const page = await this.storage.scan({ prefix: this.prefix, ...(after ? { after } : {}) })
       for (const entry of page.entries) {
         const task = backgroundTaskRecord.parse(entry.value)
+        if (task.sessionId) this.taskIDs.set(task.sessionId, task.id)
         if (task.deliveredNoticeID) this.delivered.set(task.id, task.deliveredNoticeID)
         if (
           task.deliveredNoticeID &&
@@ -132,7 +152,8 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
         previous?.sessionId === task.sessionId &&
         previous?.parentSessionId === task.parentSessionId &&
         previous.status === "running"
-      manager.adoptRetainedTask(task)
+      if (finishedBeforeCleanupAge(task)) this.settled.push(task)
+      else manager.adoptRetainedTask(task)
       if (!retainedIDs.has(task.id) && !runningInProcess) this.recovered.add(task.id)
     }
   }
@@ -206,7 +227,8 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
       log("[v2] Recovery agent visibility failed", { severity: "error", error: String(error) })
     }
     if (this.stopped || signal?.aborted) return
-    await this.manager?.restoreNativeJobs()
+    await this.manager?.restoreNativeJobs(this.settled)
+    this.settled = []
     if (this.stopped) return
     for (const task of this.migrated) await this.save(task)
     for (const event of this.idle.values()) {
@@ -219,7 +241,7 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
         this.manager?.adoptRetainedTask(task)
         continue
       }
-      if (task.status !== "running" && task.status !== "pending") {
+      if (isFinished(task)) {
         if (this.delivered.get(task.id) !== messageID(task, "complete")) await this.manager?.notifyNativeTask(task.id)
         continue
       }
@@ -242,7 +264,10 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
   }
 
   async save(task: BackgroundTask): Promise<void> {
-    if (task.sessionId) this.idle.delete(task.sessionId)
+    if (task.sessionId) {
+      this.idle.delete(task.sessionId)
+      this.taskIDs.set(task.sessionId, task.id)
+    }
     await this.storage.set(
       `${this.prefix}${task.id}`,
       encodeBackgroundTask({
@@ -254,8 +279,17 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
     )
   }
 
+  async findFinished(taskID: string): Promise<BackgroundTask | undefined> {
+    const stored = await this.storage.get(`${this.prefix}${taskID}`)
+    if (stored === undefined) return undefined
+    const task = backgroundTaskRecord.parse(stored)
+    return isFinished(task) ? task : undefined
+  }
+
   async findRetainedTask(sessionID: string, parentSessionID: string): Promise<BackgroundTask | undefined> {
-    const local = await this.findInLocation(this.prefix, sessionID, parentSessionID)
+    const taskID = this.taskIDs.get(sessionID) ?? (await this.recordedTaskID(sessionID))
+    if (taskID === undefined) return undefined
+    const local = await this.findInLocation(this.prefix, taskID, sessionID, parentSessionID)
     if (local || !this.context.message) return local
     const child = await this.context.session.get({ sessionID })
     if (!child || child.id !== sessionID || child.parentID !== parentSessionID) return undefined
@@ -278,7 +312,12 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
     directories.delete(last)
     let found: BackgroundTask | undefined
     for (const directory of directories) {
-      const candidate = await this.findInLocation(`background-task/${encodeURIComponent(directory)}/`, sessionID, parentSessionID)
+      const candidate = await this.findInLocation(
+        `background-task/${encodeURIComponent(directory)}/`,
+        taskID,
+        sessionID,
+        parentSessionID,
+      )
       if (!candidate) continue
       if (found) throw new Error("Retained-session recovery denied: ambiguous task ownership across locations")
       found = candidate
@@ -286,21 +325,27 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
     return found
   }
 
-  private async findInLocation(prefix: string, sessionID: string, parentSessionID: string): Promise<BackgroundTask | undefined> {
-    let after: string | undefined
-    do {
-      const page = await this.storage.scan({ prefix, ...(after ? { after } : {}) })
-      for (const entry of page.entries) {
-        const task = backgroundTaskRecord.parse(entry.value)
-        if (task.sessionId !== sessionID) continue
-        if (task.parentSessionId !== parentSessionID || entry.key !== `${prefix}${task.id}`) {
-          throw new Error("Retained-session recovery denied: task ownership or storage identity mismatch")
-        }
-        return task
-      }
-      after = page.next
-    } while (after)
-    return undefined
+  /** Every native launch stamps its task ID on the prompt that opens the child session, whichever process or location ran it. */
+  private async recordedTaskID(sessionID: string): Promise<string | undefined> {
+    const page = await this.context.message?.list({ sessionID, type: "user", order: "asc", limit: 1 })
+    const taskID = page?.data[0]?.metadata?.omoTaskID
+    return typeof taskID === "string" ? taskID : undefined
+  }
+
+  private async findInLocation(
+    prefix: string,
+    taskID: string,
+    sessionID: string,
+    parentSessionID: string,
+  ): Promise<BackgroundTask | undefined> {
+    const stored = await this.storage.get(`${prefix}${taskID}`)
+    if (stored === undefined) return undefined
+    const task = backgroundTaskRecord.parse(stored)
+    if (task.sessionId !== sessionID) return undefined
+    if (task.parentSessionId !== parentSessionID || task.id !== taskID) {
+      throw new Error("Retained-session recovery denied: task ownership or storage identity mismatch")
+    }
+    return task
   }
 
   async notify(task: BackgroundTask, text: string): Promise<void> {

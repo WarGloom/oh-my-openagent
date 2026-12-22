@@ -21,9 +21,11 @@ export interface NativeBackgroundJobs {
     task: BackgroundTask,
     options?: { readonly caller?: string; readonly signal?: AbortSignal },
   ) => Promise<NativeSubagentReceipt>
+  /** `settled` tasks have no owner in the manager: only their undelivered host reports are replayed. */
   readonly restore: (
     tasks: readonly BackgroundTask[],
     reconciled: (states: readonly NativeRestoredTask[]) => Promise<void>,
+    settled?: readonly BackgroundTask[],
   ) => Promise<void>
   readonly stop: () => void
 }
@@ -33,4 +35,6 @@ export type NativeRestoredTask = { readonly task: BackgroundTask; readonly recei
 export interface NativeBackgroundLifecycle {
   readonly save: (task: BackgroundTask) => Promise<void>
   readonly notify: (task: BackgroundTask, text: string) => Promise<void>
+  /** Reads a finished task that the manager no longer tracks. */
+  readonly findFinished?: (taskID: string) => Promise<BackgroundTask | undefined>
 }

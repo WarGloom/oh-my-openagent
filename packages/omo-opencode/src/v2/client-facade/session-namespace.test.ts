@@ -4,6 +4,7 @@ import { createFakePluginContext, type FakeContextOptions } from "../fake-plugin
 import { createSessionTracker } from "../session-tracker"
 import { createSessionNamespace } from "./session-namespace"
 import { createClientFacade } from "./create-client-facade"
+import { isCallerOrchestrator } from "../../shared/session-utils"
 import { recoverUnarchivedTask } from "../../tools/delegate-task/unarchived-session-recovery"
 
 const opus = { providerID: "anthropic", id: "claude-opus" }
@@ -29,6 +30,64 @@ const log: V2SessionMessage[] = [
   },
   { type: "user", id: "msg_3", text: "again", time: { created: 4 } },
 ]
+
+describe("isCallerOrchestrator on a 2.x session", () => {
+  const assistant = (id: string, agent: string): V2SessionMessage => ({
+    type: "assistant",
+    id,
+    agent,
+    model: opus,
+    content: [],
+    time: { created: 1 },
+  })
+  const user: V2SessionMessage = { type: "user", id: "msg_user", text: "go", time: { created: 2 } }
+  const switched = (agent: string): V2SessionMessage => ({
+    type: "agent-switched",
+    id: "msg_switch",
+    agent,
+    time: { created: 2 },
+  })
+  it.each([
+    {
+      name: "a prompt after a switch to atlas",
+      agent: "atlas",
+      log: [assistant("msg_1", "Sisyphus"), switched("atlas"), user],
+      expected: true,
+    },
+    {
+      name: "a prompt after a switch away from atlas",
+      agent: "Sisyphus",
+      log: [assistant("msg_1", "atlas"), switched("Sisyphus"), user],
+      expected: false,
+    },
+    {
+      name: "a call of atlas that still runs after a switch",
+      agent: "Sisyphus",
+      log: [user, assistant("msg_1", "atlas"), switched("Sisyphus")],
+      expected: true,
+    },
+    {
+      name: "a steered session without a recorded agent",
+      agent: undefined,
+      log: [assistant("msg_1", "atlas"), user],
+      expected: true,
+    },
+    { name: "a session without any agent", agent: undefined, log: [user], expected: false },
+  ])("#given $name #then it is $expected without reading the conversation", async ({ agent, log, expected }) => {
+    // given
+    const fake = createFakePluginContext({ sessionAgent: agent, sessionInfo: { model: opus }, sessionMessages: log })
+    const context = mock(fake.context.session.context)
+    const client = createClientFacade(
+      { ...fake.context, session: { ...fake.context.session, context } },
+      { tracker: createSessionTracker(), warn: () => {} },
+    )
+    // when
+    const actual = await isCallerOrchestrator("ses_1", client)
+    // then
+    expect(actual).toBe(expected)
+    expect(context).not.toHaveBeenCalled()
+  })
+})
 
 describe("createSessionNamespace", () => {
   it("#given paged V2 sessions #when list is called with filters and a limit #then it maps and collects the requested sessions", async () => {

@@ -579,12 +579,12 @@ describe("native task entrypoint retained continuation", () => {
       const f = await completedFixture(status)
       const entered = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
-      const scan = f.context.storage?.scan
-      if (!scan || !f.context.storage) throw new Error("fake storage missing")
-      const reading = spyOn(f.context.storage, "scan").mockImplementation(async (input) => {
+      const get = f.context.storage?.get
+      if (!get || !f.context.storage) throw new Error("fake storage missing")
+      const reading = spyOn(f.context.storage, "get").mockImplementation(async (key) => {
         entered.resolve()
         await release.promise
-        return scan(input)
+        return get(key)
       })
       cleanups.push(() => reading.mockRestore())
       const first = f.execute(f.manager)

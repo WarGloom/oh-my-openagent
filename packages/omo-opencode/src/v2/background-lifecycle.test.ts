@@ -17,8 +17,11 @@ import {
   fixture as nativeFixture,
   cleanups as nativeCleanups,
   cleanupNativeFixtures,
+  completedFixture,
 } from "./native-subagent-jobs-test-fixture"
 import { V2BackgroundLifecycle } from "./background-lifecycle"
+import { TERMINAL_TASK_TTL_MS } from "../features/background-agent/constants"
+import { createBackgroundOutput } from "../tools/background-task/create-background-output"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -173,6 +176,141 @@ async function fixture() {
     parentNotices: () => [...notices.values()].filter((notice) => notice.sessionID === "parent"),
   }
 }
+
+async function restartFinishedNativeTask(age: number, hostStatus: "completed" | "running" = "completed") {
+  const f = await completedFixture()
+  await f.manager.shutdown()
+  clearBackgroundTaskRegistryForTesting()
+  const storage = f.context.storage
+  if (!storage) throw new Error("fake storage missing")
+  const key = `background-task/${encodeURIComponent(f.context.location.directory)}/${f.task.id}`
+  await storage.set(key, encodeBackgroundTask({ ...f.retained, completedAt: new Date(Date.now() - age) }))
+  const receipt = f.rows.get(f.task.nativeAdmissionID ?? "")
+  if (!receipt) throw new Error("native receipt missing")
+  f.rows.set(receipt.admissionID, { ...receipt, status: hostStatus })
+  const replayed = Promise.withResolvers<void>()
+  const originalReady = f.domain.ready
+  const ready = spyOn(f.domain, "ready").mockImplementation(async (input) => {
+    const result = await originalReady(input)
+    replayed.resolve()
+    return result
+  })
+  nativeCleanups.push(() => ready.mockRestore())
+  const lifecycle = new V2BackgroundLifecycle(f.context, storage)
+  await lifecycle.load()
+  const manager = new BackgroundManager({
+    pluginContext: f.input,
+    nativeJobs: f.createJobs(),
+    nativeLifecycle: lifecycle,
+    preserveSessionsOnShutdown: true,
+  })
+  nativeCleanups.push(() => manager.shutdown())
+  lifecycle.connect(manager)
+  await lifecycle.start()
+  await replayed.promise
+  return { ...f, manager, storage, key }
+}
+
+describe("V2 restart with finished native tasks", () => {
+  it("#given a task past the cleanup age #when the server restarts #then its report is replayed and it stays reachable without being tracked", async () => {
+    // given / when
+    const f = await restartFinishedNativeTask(TERMINAL_TASK_TTL_MS + 60_000)
+    // then
+    expect(f.ready).toEqual(["1"])
+    expect(f.manager.findBySession(f.sessionID)).toBeUndefined()
+    expect(await f.storage.get(f.key)).toBeDefined()
+    const output = await createBackgroundOutput(f.manager, {
+      session: {
+        messages: async () => [{ info: { role: "assistant" }, parts: [{ type: "text", text: "stored answer" }] }],
+      },
+    }).execute(
+      { task_id: f.task.id },
+      {
+        sessionID: "parent",
+        messageID: "message",
+        agent: "parent-agent",
+        directory: f.input.directory,
+        worktree: f.input.directory,
+        abort: new AbortController().signal,
+        metadata: () => {},
+        ask: async () => {},
+      },
+    )
+    expect(output).toContain("stored answer")
+    // when the parent continues it by task_id
+    const started = f.nextStart()
+    await f.execute(f.manager)
+    await started
+    // then the same task runs a new generation
+    expect(f.manager.findBySession(f.sessionID)?.id).toBe(f.task.id)
+    expect(f.starts).toEqual([f.sessionID, f.sessionID])
+  })
+
+  it("#given a task past the cleanup age #when the host replays its launch call #then the finished task answers without a second child", async () => {
+    const f = await restartFinishedNativeTask(TERMINAL_TASK_TTL_MS + 60_000)
+    const replayed = await f.manager.launch(f.launch("initial"))
+    expect(replayed).toMatchObject({ id: f.task.id, status: "completed" })
+    expect(f.starts).toEqual([f.sessionID])
+  })
+
+  it.each([
+    { name: "a recently finished task", age: 60_000, hostStatus: "completed" as const },
+    {
+      name: "an old record that the host still runs",
+      age: TERMINAL_TASK_TTL_MS + 60_000,
+      hostStatus: "running" as const,
+    },
+  ])("#given $name #when the server restarts #then the manager tracks it", async ({ age, hostStatus }) => {
+    const f = await restartFinishedNativeTask(age, hostStatus)
+    expect(f.manager.findBySession(f.sessionID)?.id).toBe(f.task.id)
+  })
+})
+
+describe("V2 retained task lookup", () => {
+  it.each(["the current location", "a former location"])(
+    "#given a record of an earlier process in %s #when its child is looked up #then no scan reads the other records",
+    async (location) => {
+      // given
+      const f = await completedFixture()
+      const storage = f.context.storage
+      if (!storage) throw new Error("fake storage missing")
+      const directory = f.context.location.directory
+      const former = `${directory}/former`
+      const history = f.fake.sessionHistory(f.sessionID)
+      history.push({
+        id: "msg_1",
+        type: "user",
+        text: "work",
+        metadata: { omoTaskID: f.task.id },
+        time: { created: 1 },
+      })
+      if (location === "a former location") {
+        await storage.remove(`background-task/${encodeURIComponent(directory)}/${f.task.id}`)
+        await storage.set(
+          `background-task/${encodeURIComponent(former)}/${f.task.id}`,
+          encodeBackgroundTask(f.retained),
+        )
+        history.push({
+          id: "msg_2",
+          type: "location-switched",
+          previous: { location: { directory: former } },
+          location: { directory },
+          time: { created: 2 },
+        })
+      }
+      const scan = spyOn(storage, "scan")
+      nativeCleanups.push(() => scan.mockRestore())
+      const lifecycle = new V2BackgroundLifecycle(f.context, storage)
+      // when
+      const found = await lifecycle.findRetainedTask(f.sessionID, "parent")
+      const missed = await lifecycle.findRetainedTask("ses_unknown", "parent")
+      // then
+      expect(found?.id).toBe(f.task.id)
+      expect(missed).toBeUndefined()
+      expect(scan).not.toHaveBeenCalled()
+    },
+  )
+})
 
 describe("V2 durable background lifecycle", () => {
   it.each([false, true])(

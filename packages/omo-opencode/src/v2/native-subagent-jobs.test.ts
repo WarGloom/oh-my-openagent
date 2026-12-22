@@ -234,7 +234,7 @@ describe("native subagent consumer", () => {
       const nextStarted = f.nextStart()
       await manager.launch(f.launch("next"))
       await nextStarted
-      expect(f.starts).toEqual([first.sessionId, peer.sessionId, "child-3"])
+      expect(f.starts).toEqual([first.sessionId, peer.sessionId, "ses_child-3"])
     },
   )
 
@@ -303,7 +303,7 @@ describe("native subagent consumer", () => {
     await started
     expect(tasks[0]?.id).toBe(tasks[1]?.id)
     expect(f.rows.size).toBe(1)
-    expect(f.starts).toEqual(["child-1"])
+    expect(f.starts).toEqual(["ses_child-1"])
   })
 
   it.each(["pending", "running"] as const)(
@@ -346,7 +346,7 @@ describe("native subagent consumer", () => {
     expect(f.starts).toHaveLength(1)
     expect(backgroundTaskRecord.parse(f.stored.get(task.id))).toMatchObject({
       nativeCompletion: "none",
-      nativeRun: { childSessionID: "child-1", generation: "1" },
+      nativeRun: { childSessionID: "ses_child-1", generation: "1" },
     })
   })
 
@@ -382,8 +382,8 @@ describe("native subagent consumer", () => {
     f.finish(f.manager.getTask(task.id)?.nativeAdmissionID ?? "")
     await result
     await observed.promise
-    expect(f.starts).toEqual(["child-1", "child-1"])
-    expect(f.manager.getTask(task.id)?.nativeRun).toEqual({ childSessionID: "child-1", generation: "2" })
+    expect(f.starts).toEqual(["ses_child-1", "ses_child-1"])
+    expect(f.manager.getTask(task.id)?.nativeRun).toEqual({ childSessionID: "ses_child-1", generation: "2" })
     expect(f.manager.getTask(task.id)?.attempts).toHaveLength(2)
     expect(backgroundTaskRecord.parse(f.stored.get(task.id)).decisionId).toBe(decisionId)
     const outcomes = events.filter((event) => event.event === "outcome")
@@ -569,20 +569,20 @@ describe("native subagent consumer", () => {
       const secondStarted = status === "completed" ? f.nextStart() : undefined
       const queued = await manager.launch(f.launch("second"))
       expect(f.ready).toEqual(["1"])
-      expect(f.instructions.get("child-1")).toContain("system")
-      expect(f.instructions.get("child-1")).not.toContain("accepted skill content")
+      expect(f.instructions.get("ses_child-1")).toContain("system")
+      expect(f.instructions.get("ses_child-1")).not.toContain("accepted skill content")
       if (secondStarted) {
         await secondStarted
-        expect(f.starts).toEqual(["child-1", "child-2"])
+        expect(f.starts).toEqual(["ses_child-1", "ses_child-2"])
         expect(outcomes).toHaveLength(0)
         return
       }
       expect(queued.status).toBe("pending")
-      expect(f.starts).toEqual(["child-1"])
+      expect(f.starts).toEqual(["ses_child-1"])
       const next = f.nextStart()
       f.finish(task.nativeAdmissionID ?? "")
       await next
-      expect(f.starts).toEqual(["child-1", "child-2"])
+      expect(f.starts).toEqual(["ses_child-1", "ses_child-2"])
       expect(outcomes).toHaveLength(0)
     },
   )
@@ -626,7 +626,7 @@ describe("native subagent consumer", () => {
       .createJobs()
       .start(completed, { agent: completed.agent, tools: {}, parts: [{ type: "text", text: completed.prompt }] })
     expect(authorizations).toBe(1)
-    expect(f.starts).toEqual(["child-1"])
+    expect(f.starts).toEqual(["ses_child-1"])
   })
 
   it("admits a task continuation to the running child and retains its completion", async () => {
@@ -998,8 +998,8 @@ describe("native subagent consumer", () => {
     })
     await steered
     await delivery
-    expect(f.manager.getTask(task.id)?.nativeRun).toEqual({ childSessionID: "child-1", generation: "1" })
-    expect(f.starts).toEqual(["child-1", "child-1"])
+    expect(f.manager.getTask(task.id)?.nativeRun).toEqual({ childSessionID: "ses_child-1", generation: "1" })
+    expect(f.starts).toEqual(["ses_child-1", "ses_child-1"])
     const pending = await f.manager.launch(f.launch("other"))
     expect(pending.status).toBe("pending")
     const result = f.manager.waitForNativeTask(task.id, new AbortController().signal)
@@ -1055,6 +1055,6 @@ describe("native subagent consumer", () => {
         },
       }),
     ).rejects.toThrow("Provisioning anchor revoked")
-    expect(f.starts).toEqual(["child-1"])
+    expect(f.starts).toEqual(["ses_child-1"])
   })
 })

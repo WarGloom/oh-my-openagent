@@ -55,6 +55,8 @@ async function getTaskWithMissingRetry(
   if (task || !isBackgroundTaskId(taskId)) {
     return task
   }
+  const finished = await manager.findFinishedTask?.(taskId)
+  if (finished) return finished
 
   log("[background_output] background task missing on first lookup; retrying", {
     taskId,

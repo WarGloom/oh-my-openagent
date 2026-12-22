@@ -2,6 +2,7 @@ import type { V2ModelRef, V2PermissionRule, V2PluginContext } from "../context-t
 import { normalizeAction } from "../config-bridge"
 import type { SessionTracker } from "../session-tracker"
 import { createPromptAsync, type PromptAsyncArgs } from "./prompt-async"
+import { readSessionAgent } from "./session-agent"
 import { toV1Session } from "./to-v1-session"
 import { translateMessages } from "./translate-messages"
 import type { V1Message } from "./v1-message-types"
@@ -199,6 +200,8 @@ export function createSessionNamespace(context: V2PluginContext, deps: SessionNa
       identity: { teamRunId: input.teamRunId, memberName: input.memberName },
       consume: (admit) => deliverMailboxV2({ ...input, admit }),
     }),
+
+    nativeAgent: (sessionID: string) => readSessionAgent(context, sessionID),
 
     status: async () => ({ data: deps.tracker.statuses() }),
 
