@@ -344,6 +344,7 @@ export function createFakePluginContext(options: FakeContextOptions = {}): FakeP
     },
   }
   const context: V2PluginContext = {
+    plugin: { list: async () => ({ ready: true }) },
     experimental: {
       model: { configuredInputs: async () => options.configuredInputs ?? [] },
       formatter: { file: options.formatFile ?? (async () => false) },

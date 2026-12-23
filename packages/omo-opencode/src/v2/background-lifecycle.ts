@@ -221,6 +221,16 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
   }
 
   async start(signal?: AbortSignal): Promise<void> {
+    // Agent IDs can be visible before later plugins publish their permissions.
+    try {
+      while (!this.stopped && !signal?.aborted) {
+        if ((await this.context.plugin.list()).ready) break
+        await delay(50, undefined, { signal })
+      }
+    } catch (error) {
+      if (!signal?.aborted) throw error
+    }
+    if (this.stopped || signal?.aborted) return
     try {
       await this.waitForRecoveryAgents(signal)
     } catch (error) {

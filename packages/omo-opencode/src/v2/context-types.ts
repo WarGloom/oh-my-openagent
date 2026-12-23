@@ -834,6 +834,7 @@ export type V2PluginContext = {
   /** Absent on hosts that predate it. */
   readonly message?: V2MessageDomain
   readonly event: V2EventDomain
+  readonly plugin: { readonly list: () => Promise<{ readonly ready: boolean }> }
   readonly permission: V2PermissionDomain
   readonly shell?: V2ShellDomain
   readonly storage?: V2StorageDomain

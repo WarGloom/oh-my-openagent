@@ -29,13 +29,13 @@ function createContext(overrides: Partial<V2PluginContext> = {}): V2PluginContex
 }
 
 describe("createV2Setup", () => {
-  it("restores each activation after reading its agents even when reload emits no plugin.updated", async () => {
-    // given the host registry read is the visibility barrier, even for an identical inventory
+  it("restores only after effective configuration settles, even when reload emits no plugin.updated", async () => {
+    // given identical agent inventories before and after activation
     const fake = createFakePluginContext()
     let restored = Promise.withResolvers<void>()
-    let activated = false
-    let visible = Promise.withResolvers<void>()
-    let reading = Promise.withResolvers<void>()
+    let configured = false
+    let checkedAgain = Promise.withResolvers<void>()
+    let checks = 0
     let earlyRecovery = false
     const setup = createV2Setup({
       serverPlugin: async (input) => {
@@ -51,13 +51,10 @@ describe("createV2Setup", () => {
     })
     const context = {
       ...fake.context,
-      agent: {
-        ...fake.context.agent,
+      plugin: {
         list: async () => {
-          reading.resolve()
-          await visible.promise
-          activated = true
-          return fake.context.agent.list()
+          if (++checks === 2) checkedAgain.resolve()
+          return { ready: configured }
         },
       },
       experimental: {
@@ -65,7 +62,7 @@ describe("createV2Setup", () => {
         subagent: {
           ...fake.context.experimental.subagent,
           reconcile: async () => {
-            earlyRecovery = !activated
+            earlyRecovery = !configured
             restored.resolve()
             return []
           },
@@ -73,20 +70,20 @@ describe("createV2Setup", () => {
       },
     }
     for (let activation = 0; activation < 2; activation++) {
-      activated = false
-      visible = Promise.withResolvers<void>()
-      reading = Promise.withResolvers<void>()
+      configured = false
+      checkedAgain = Promise.withResolvers<void>()
+      checks = 0
       restored = Promise.withResolvers<void>()
-      const settingUp = setup(context)
-      await reading.promise
-      expect(earlyRecovery).toBe(false)
-      visible.resolve()
-      const cleanup = await settingUp
+      // when setup returns before the host publishes configuration
+      const cleanup = await setup(context)
       try {
-        // when each activation exposes its registry without publishing an event
-        expect(earlyRecovery).toBe(false)
+        expect(await Promise.race([
+          checkedAgain.promise.then(() => "waiting for configuration"),
+          restored.promise.then(() => "restored"),
+        ])).toBe("waiting for configuration")
+        configured = true
         await restored.promise
-        // then both the initial setup and same-content reload restore published registrations
+        // then both the initial setup and same-content reload restore with the effective rules
         expect(earlyRecovery).toBe(false)
       } finally {
         await cleanup()
