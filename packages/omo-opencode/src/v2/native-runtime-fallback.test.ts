@@ -586,6 +586,43 @@ describe("native runtime fallback", () => {
     })
   })
 
+  test("falls back on a pooled Claude quota failure without overriding subsequent Opus selections", async () => {
+    // given
+    const opus = { providerID: "anthropic", id: "claude-opus-5-6", variant: "high" }
+    const astra = { providerID: "meridian-agy", id: "gemini-astra-medium", variant: undefined }
+    const config = {
+      agents: { sisyphus: { models: ["anthropic/claude-opus-5-6", "meridian-agy/gemini-astra-medium"] } },
+    }
+    const f = fixture(config, [], opus)
+    const other = fixture(config, [], opus)
+    await install(f)
+    await install(other)
+
+    // when: a request hits the current profile's quota
+    const event = await f.fake.triggerRetry(
+      retry(
+        {
+          type: "provider.quota",
+          status: 429,
+          message: "rate_limit_error: Claude usage quota exhausted. Switch models or wait for the usage window to reset.",
+          retryAfterMs: 86_400_000,
+        },
+        { attempt: 2, model: opus },
+      ),
+    )
+    expect(event.decision).toEqual({ retry: true, delay: 0 })
+    expect((await f.fake.context.session.get({ sessionID: "ses_main" })).model).toEqual(astra)
+
+    await f.fake.context.session.switchModel({ sessionID: "ses_main", model: opus })
+    await f.fake.triggerPrompt({ sessionID: "ses_main", messageID: "msg_reselected", prompt: { text: "next" } })
+    await other.fake.triggerPrompt({ sessionID: "ses_other", messageID: "msg_other", prompt: { text: "next" } })
+
+    // then
+    expect((await f.fake.context.session.get({ sessionID: "ses_main" })).model).toEqual(opus)
+    expect((await other.fake.context.session.get({ sessionID: "ses_other" })).model).toEqual(opus)
+    expect(await getNativeUnavailableModels(other.input.client)).toEqual(new Set())
+  })
+
   test("recovers after the request fails when the prompt could not leave an exhausted model", async () => {
     // given: a session without an agent has no chain until the retry event names the default agent
     const history: V2SessionMessage[] = [{ id: "msg_one", type: "user", text: "work", time: { created: 1 } }]
