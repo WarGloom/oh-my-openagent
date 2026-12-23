@@ -1,4 +1,3 @@
-import { getRuntimeFallbackErrorEvidence } from "@oh-my-opencode/model-core"
 import { getAgentConfigKey } from "../../shared/agent-display-names"
 import { isRetryableError } from "./error-classifier"
 import { flattenToFallbackModelStrings, normalizeFallbackModels } from "../../shared/model-resolver"
@@ -214,11 +213,8 @@ export function createNativeFallbackController(deps: HookDeps) {
       error: unknown,
       hostModels: Parameters<typeof modelsSharingQuota>[2],
     ): Promise<void> {
-      // Meridian can rotate Claude profiles without changing the host connection identity.
-      if (
-        model.startsWith("anthropic/") &&
-        getRuntimeFallbackErrorEvidence(error).includes("claude usage quota exhausted.")
-      ) return
+      // Meridian pools Claude accounts behind one connection, so one account's refusal says nothing about the others.
+      if (model.startsWith("anthropic/")) return
       const resetMs = quotaResetMs(error)
       if (resetMs === undefined || resetMs <= SHARED_QUOTA_RESET_MS) return
       const reset = Date.now() + resetMs

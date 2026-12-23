@@ -586,7 +586,18 @@ describe("native runtime fallback", () => {
     })
   })
 
-  test("falls back on a pooled Claude quota failure without overriding subsequent Opus selections", async () => {
+  test.each([
+    {
+      type: "provider.quota",
+      status: 429,
+      message: "rate_limit_error: Claude usage quota exhausted. Switch models or wait for the usage window to reset.",
+    },
+    {
+      type: "provider.rate-limit",
+      status: 200,
+      message: "rate_limit_error: Claude Max rate limit reached. Wait a moment and try again.",
+    },
+  ])("falls back on a pooled Claude $type failure without overriding subsequent Opus selections", async (error) => {
     // given
     const opus = { providerID: "anthropic", id: "claude-opus-5-6", variant: "high" }
     const astra = { providerID: "meridian-agy", id: "gemini-astra-medium", variant: undefined }
@@ -600,15 +611,7 @@ describe("native runtime fallback", () => {
 
     // when: a request hits the current profile's quota
     const event = await f.fake.triggerRetry(
-      retry(
-        {
-          type: "provider.quota",
-          status: 429,
-          message: "rate_limit_error: Claude usage quota exhausted. Switch models or wait for the usage window to reset.",
-          retryAfterMs: 86_400_000,
-        },
-        { attempt: 2, model: opus },
-      ),
+      retry({ ...error, retryAfterMs: 86_400_000 }, { attempt: 2, model: opus }),
     )
     expect(event.decision).toEqual({ retry: true, delay: 0 })
     expect((await f.fake.context.session.get({ sessionID: "ses_main" })).model).toEqual(astra)
