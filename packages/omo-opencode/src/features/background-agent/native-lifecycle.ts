@@ -37,4 +37,6 @@ export interface NativeBackgroundLifecycle {
   readonly notify: (task: BackgroundTask, text: string) => Promise<void>
   /** Reads a finished task that the manager no longer tracks. */
   readonly findFinished?: (taskID: string) => Promise<BackgroundTask | undefined>
+  /** Reads the task of a child session, also from the archive that a restart does not load. */
+  readonly findRetainedTask?: (sessionID: string, parentSessionID: string) => Promise<BackgroundTask | undefined>
 }

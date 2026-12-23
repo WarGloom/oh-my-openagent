@@ -245,7 +245,7 @@ describe("stopTeamMemberRemoval", () => {
       },
     }
     const bgMgr = {
-      findBySession: (sessionId: string) => {
+      findOrAdoptMember: async (sessionId: string) => {
         lookups.push(sessionId)
         return ["absent", "timeout", "direct-response-error", "false-response", "not-found"].includes(scenario)
           ? undefined

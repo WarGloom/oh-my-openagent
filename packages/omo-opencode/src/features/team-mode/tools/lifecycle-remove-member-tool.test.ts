@@ -18,7 +18,7 @@ import { registerTeamSession } from "../team-session-registry"
 
 const { fixture, cleanup } = createRemovalTestContext()
 afterEach(cleanup)
-const manager = { findBySession: () => undefined, getTask: () => undefined, cancelTask: async () => true }
+const manager = { findOrAdoptMember: async () => undefined, getTask: () => undefined, cancelTask: async () => true }
 const client = { session: { abort: async () => true } }
 const receiptSchema = z.object({
   teamRunId: z.uuid(),

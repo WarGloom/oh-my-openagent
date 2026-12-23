@@ -2015,6 +2015,17 @@ export class BackgroundManager {
     }
   }
 
+  /** A finished team member stays in the archive after a restart until something needs its task again. */
+  async findOrAdoptMember(sessionID: string, parentSessionID: string): Promise<BackgroundTask | undefined> {
+    const tracked = this.findBySession(sessionID)
+    if (tracked) return tracked
+    const retained = await this.nativeLifecycle?.findRetainedTask?.(sessionID, parentSessionID)
+    const adopted = this.findBySession(sessionID)
+    if (adopted || !retained || retained.status === "running" || retained.status === "pending") return adopted
+    this.adoptRetainedTask(retained)
+    return retained
+  }
+
   async completeNativeTask(sessionID: string): Promise<void> {
     const task = this.findBySession(sessionID)
     if (task?.nativeAdmissionID) return

@@ -162,7 +162,7 @@ export async function beginTeamMemberRemoval(input: BeginTeamMemberRemovalInput)
 
 type RemovalTask = Pick<BackgroundTask, "id" | "sessionId" | "status">
 type RemovalBackgroundManager = {
-  readonly findBySession: (sessionId: string) => RemovalTask | undefined
+  readonly findOrAdoptMember: (sessionId: string, parentSessionId: string) => Promise<RemovalTask | undefined>
   readonly getTask: (taskId: string) => RemovalTask | undefined
   readonly cancelTask: (
     taskId: string,
@@ -181,7 +181,7 @@ export async function stopTeamMemberRemoval(
   const timeoutMs = input.stopTimeoutMs ?? 10_000
   try {
     await withDispatchTimeout(fenceInternalPrompts(removal.sessionId), timeoutMs, "team removal dispatch drain")
-    const task = input.bgMgr.findBySession(removal.sessionId)
+    const task = await input.bgMgr.findOrAdoptMember(removal.sessionId, input.leadSessionId)
     if (task && task.sessionId !== removal.sessionId)
       throw new TeamMemberRemovalError("stop_unverified", removal.operationId)
     const wasActive = task?.status === "running" || task?.status === "pending"

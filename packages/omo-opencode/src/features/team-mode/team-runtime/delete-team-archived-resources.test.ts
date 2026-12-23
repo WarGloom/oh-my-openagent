@@ -38,7 +38,7 @@ for (const shared of [false, true])
     await finishTeamMemberRemoval({
       ...input,
       client: { session: { abort: async () => true } },
-      bgMgr: { findBySession: () => undefined, getTask: () => undefined, cancelTask: async () => true },
+      bgMgr: { findOrAdoptMember: async () => undefined, getTask: () => undefined, cancelTask: async () => true },
     })
     expect(await readFile(path.join(worktree, "kept"), "utf8")).toBe("partial work")
     expect(await readFile(pane, "utf8")).toBe("preserved pane")

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { BackgroundManager } from "../features/background-agent/manager"
+import { clearBackgroundTaskRegistryForTesting } from "../features/background-agent/task-registry"
 import type { NativeDelegationSkills } from "./native-subagent-jobs"
 import { backgroundTaskRecord } from "./background-task-record"
 import { cleanupNativeFixtures, cleanups, fixture } from "./native-subagent-jobs-test-fixture"
@@ -1056,5 +1057,56 @@ describe("native subagent consumer", () => {
       }),
     ).rejects.toThrow("Provisioning anchor revoked")
     expect(f.starts).toEqual(["ses_child-1"])
+  })
+
+  it("tracks a finished member again after a restart so that its removal revokes the anchor", async () => {
+    // given a finished member whose task the restarted manager did not load
+    const f = await fixture()
+    const started = f.nextStart()
+    const task = await f.manager.launch({
+      ...f.launch("member"),
+      teamRunId: "team",
+      nativeCompletion: "none",
+      nativeInvocation: {
+        kind: "tool",
+        agent: "parent-agent",
+        messageID: "message",
+        toolCallID: "member",
+        team: { teamRunID: "team", member: "worker" },
+      },
+    })
+    await started
+    const anchor = task.nativeProvisioningAdmissionID ?? ""
+    const sessionID = task.sessionId ?? ""
+    const result = f.manager.waitForNativeTask(task.id, new AbortController().signal)
+    f.finish(anchor)
+    await result
+    const retained = backgroundTaskRecord.parse(f.stored.get(task.id))
+    await f.manager.shutdown()
+    clearBackgroundTaskRegistryForTesting()
+    const restarted = new BackgroundManager({
+      pluginContext: f.input,
+      nativeJobs: f.createJobs(),
+      nativeLifecycle: {
+        save: async () => {},
+        notify: async () => {},
+        findRetainedTask: async (id, parentID) =>
+          id === retained.sessionId && parentID === retained.parentSessionId ? retained : undefined,
+      },
+      preserveSessionsOnShutdown: true,
+    })
+    cleanups.push(() => restarted.shutdown())
+    expect(restarted.findBySession(sessionID)).toBeUndefined()
+
+    // when membership ends
+    const member = await restarted.findOrAdoptMember(sessionID, "parent")
+    await restarted.cancelTask(member?.id ?? "", {
+      source: "team-remove-member",
+      skipNotification: true,
+      revokeTeamProvisioning: true,
+    })
+
+    // then the host learns that the member's authority ended
+    expect(f.rows.get(anchor)).toMatchObject({ status: "completed", revoked: true })
   })
 })

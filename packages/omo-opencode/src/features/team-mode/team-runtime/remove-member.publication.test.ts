@@ -55,7 +55,7 @@ describe("finishTeamMemberRemoval publication", () => {
         await expect(
           finishTeamMemberRemoval({
             ...input,
-            bgMgr: { findBySession: () => undefined, getTask: () => undefined, cancelTask: async () => true },
+            bgMgr: { findOrAdoptMember: async () => undefined, getTask: () => undefined, cancelTask: async () => true },
             client: { session: { abort: async () => true } },
           }),
         ).rejects.toThrow()
@@ -79,7 +79,7 @@ describe("finishTeamMemberRemoval publication", () => {
     const { finishTeamMemberRemoval } = await import("./remove-member")
     const stop = {
       ...input,
-      bgMgr: { findBySession: () => undefined, getTask: () => undefined, cancelTask: async () => true },
+      bgMgr: { findOrAdoptMember: async () => undefined, getTask: () => undefined, cancelTask: async () => true },
       client: {
         session: {
           abort: async () => {
@@ -140,7 +140,7 @@ describe("finishTeamMemberRemoval publication", () => {
     })
     const stop = {
       ...input,
-      bgMgr: { findBySession: () => undefined, getTask: () => undefined, cancelTask: async () => true },
+      bgMgr: { findOrAdoptMember: async () => undefined, getTask: () => undefined, cancelTask: async () => true },
       client: { session: { abort: async () => true } },
     }
     const { finishTeamMemberRemoval } = await import("./remove-member")
