@@ -1,5 +1,6 @@
 import type { V2MailboxAdmission } from "@oh-my-opencode/team-core/team-mailbox/v2-delivery"
 import type { BackgroundManager } from "../features/background-agent/manager"
+import { isRecord } from "../shared/record-type-guard"
 import type { V2PluginContext } from "./context-types"
 import { nativeSubagentAdmissionID } from "./native-subagent-jobs"
 import type { NativeSubagentReceipt } from "./native-subagent-types"
@@ -12,6 +13,10 @@ function locationKey(projectID: string, directory: string): string {
 
 function mailboxStarted(receipt: NativeSubagentReceipt | undefined): boolean {
   return receipt?.status === "running" || receipt?.status === "completed"
+}
+
+function admissionBindingChanged(error: unknown): boolean {
+  return isRecord(error) && error._tag === "SubagentAdmission.Conflict" && error.reason === "Admission binding changed"
 }
 
 export function bindNativeTeamJobs(context: V2PluginContext, manager: BackgroundManager): void {
@@ -62,6 +67,9 @@ export async function admitNativeTeamMessage(
     // A terminal failed admission cannot be started again. The prompt ID still deduplicates a replay.
     invocationID = message.id + ":retry:" + attempt
   }
+  // The host authorizes a lead without a recorded agent as its default agent, which it lists first.
+  const leadAgent = parent.agent ?? (await owner.context.agent.list()).data[0]?.id
+  if (!leadAgent) throw new Error("Native team lead has no agent")
   const admitted = await owner.manager.tryResumeNativeTeamMailbox({
     sessionId: message.sessionID,
     parentSessionId: child.parentID,
@@ -72,7 +80,7 @@ export async function admitNativeTeamMessage(
     nativePromptID: message.id,
     nativeInvocation: {
       kind: "team",
-      agent: parent.agent ?? "",
+      agent: leadAgent,
       invocationID,
       teamRunID: identity.teamRunId,
       member: identity.memberName,
@@ -80,6 +88,16 @@ export async function admitNativeTeamMessage(
     },
     nativeCompletion: "none",
     nativeMode: "background",
-  }, onOwnershipConflict)
+  }, onOwnershipConflict).catch(async (error: unknown) => {
+    if (!admissionBindingChanged(error)) throw error
+    const status = (await readReceipt(invocationID))?.status
+    if (status !== "authorizing" && status !== "prepared") throw error
+    // An earlier attempt bound this admission to other values, such as the lead's previous agent, and never started it.
+    // Cancel it, so that the next delivery uses a new admission for the same prompt ID.
+    await owner.context.experimental.subagent.cancel({
+      admissionID: nativeSubagentAdmissionID(task.id, invocationID),
+    })
+    return false
+  })
   if (!admitted || !mailboxStarted(await readReceipt(invocationID))) return false
 }

@@ -3,7 +3,7 @@ import { mock } from "node:test"
 import { BackgroundManager } from "../features/background-agent/manager"
 import type { BackgroundTask } from "../features/background-agent/types"
 import { V2BackgroundLifecycle } from "./background-lifecycle"
-import type { V2SyntheticInput } from "./context-types"
+import type { V2AgentInfo, V2SyntheticInput } from "./context-types"
 import { createFakePluginContext } from "./fake-plugin-context"
 import { cleanupNativeFixtures, fixture } from "./native-subagent-jobs-test-fixture"
 import { bindNativeTeamJobs, admitNativeTeamMessage, unbindNativeTeamJobs } from "./native-team-jobs"
@@ -36,7 +36,7 @@ test("a lead FYI stays pending until a message requires lead action", async () =
 })
 
 test.each([false, true])("a native mailbox terminal admission preserves owner fencing and valid retries=%s", async (ownerReleased) => {
-  const fake = createFakePluginContext()
+  const fake = createFakePluginContext({ sessionAgent: "lead-agent" })
   const baseGet = fake.context.session.get
   const admissions: string[] = []
   let canResume = true
@@ -232,3 +232,110 @@ test("an unread member prompt waits for the foreign host owner and for native st
     mock.timers.reset()
   }
 }, 5_000)
+
+test.each([undefined, "parent-agent"])("team messages arrive once when the lead's recorded agent is %s", async (recordedAgent) => {
+  // given
+  const f = await fixture({ requireSystem: false })
+  const lead = { recorded: recordedAgent, default: "parent-agent" }
+  const toLead: V2SyntheticInput[] = []
+  const get = f.context.session.get
+  const context = {
+    ...f.context,
+    agent: {
+      ...f.context.agent,
+      // The host lists the default agent first.
+      list: async () => ({ data: [lead.default, "worker"].map((id) => unsafeTestValue<V2AgentInfo>({ id })) }),
+    },
+    session: {
+      ...f.context.session,
+      get: async (input: Parameters<typeof get>[0]) => ({
+        ...(await get(input)),
+        ...(input.sessionID === "parent" ? { agent: lead.recorded } : { parentID: "parent", agent: "worker" }),
+      }),
+      synthetic: async (input: V2SyntheticInput) => { toLead.push(input) },
+    },
+    experimental: {
+      ...f.context.experimental,
+      subagent: { ...f.domain, acceptSkills: f.context.experimental.subagent.acceptSkills },
+    },
+  }
+  const storage = context.storage
+  if (!storage) throw new Error("missing fixture storage")
+  // The host binds an admission to its invocation and requires the lead's effective agent.
+  const bindings = new Map<string, string>()
+  const prepare = f.domain.prepare
+  spyOn(f.domain, "prepare").mockImplementation(async (input, options) => {
+    const conflict = (reason: string) =>
+      Object.assign(new Error(reason), { _tag: "SubagentAdmission.Conflict", admissionID: input.admissionID, reason })
+    const bound = bindings.get(input.admissionID)
+    if (bound !== undefined && bound !== input.invocation.agent) throw conflict("Admission binding changed")
+    if (bound === undefined && input.invocation.agent !== (lead.recorded ?? lead.default))
+      throw conflict("Invocation agent does not own parent")
+    bindings.set(input.admissionID, input.invocation.agent)
+    return prepare(input, options)
+  })
+  const boot = async () => {
+    const lifecycle = new V2BackgroundLifecycle(context, storage)
+    await lifecycle.load()
+    const manager = new BackgroundManager({
+      pluginContext: f.input,
+      config: { defaultConcurrency: 1 },
+      nativeJobs: f.createJobs(),
+      nativeLifecycle: lifecycle,
+      preserveSessionsOnShutdown: true,
+    })
+    lifecycle.connect(manager)
+    await manager.restoreNativeJobs()
+    return manager
+  }
+  const team = { teamRunID: "agentless-lead", member: "worker" }
+  const identity = { teamRunId: team.teamRunID, memberName: team.member }
+  const received = (text: string) => f.prompts.filter((prompt) => prompt.text.includes(text)).length
+  let manager = await boot()
+  try {
+    const provisioned = f.nextStart()
+    const task = await manager.launch({
+      ...f.launch("provision"), teamRunId: team.teamRunID, nativeCompletion: "none",
+      nativeInvocation: { kind: "tool", agent: "parent-agent", messageID: "setup", toolCallID: "provision", team },
+    })
+    await provisioned
+    const sessionID = task.sessionId
+    if (!sessionID) throw new Error("member was not provisioned")
+    const first = { sessionID, id: "msg_first", text: "first lead message" }
+    const second = { sessionID, id: "msg_second", text: "second lead message" }
+
+    // when
+    expect(await admitNativeTeamMessage(context, first, identity)).toBeUndefined()
+    await admitNativeTeamMessage(context, { sessionID: "parent", id: "msg_reply", text: "reply" }, { ...identity, memberName: "lead" })
+
+    // then
+    expect(received(first.text)).toBe(1)
+    expect(bindings.get(`omo:${task.id}:${first.id}`)).toBe("parent-agent")
+    expect(toLead.map((message) => message.id)).toEqual(["msg_reply"])
+
+    // when the lead's agent changes between the preparation and the start of a message
+    spyOn(f.domain, "start").mockRejectedValueOnce(new Error("host start failed"))
+    await expect(admitNativeTeamMessage(context, second, identity)).rejects.toThrow("host start failed")
+    lead.recorded = "other-agent"
+    expect(await admitNativeTeamMessage(context, second, identity)).toBe(false)
+    expect(await admitNativeTeamMessage(context, second, identity)).toBeUndefined()
+
+    // then
+    expect(received(second.text)).toBe(1)
+
+    // when the server restarts and replays both messages
+    unbindNativeTeamJobs(context)
+    await manager.shutdown()
+    manager = await boot()
+    lead.recorded = recordedAgent
+    lead.default = "new-default"
+    for (const message of [first, second]) expect(await admitNativeTeamMessage(context, message, identity)).toBeUndefined()
+
+    // then
+    expect([received(first.text), received(second.text)]).toEqual([1, 1])
+  } finally {
+    unbindNativeTeamJobs(context)
+    await manager.shutdown()
+    await cleanupNativeFixtures()
+  }
+})
