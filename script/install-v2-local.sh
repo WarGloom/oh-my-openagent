@@ -10,11 +10,11 @@ host=$ws/opencode
 binary=$host/packages/cli/dist/cli-linux-x64/bin/opencode
 launcher=/home/nikita/.local/bin/opencode-v2-lab
 standard_launcher=/home/nikita/.local/bin/opencode
-host_oid=e280cbd2339af3573dceaf7123ea655b193c4cf9
-host_checkout_oid=e280cbd2339af3573dceaf7123ea655b193c4cf9
-host_hash=0b1229f4634737474f93564e91ba51e4ad09e6a58c82fa84dcad5ea8bea4523a
-old_host_hash=315afeb85207706a2d4fd37d942f4946a39e764ce2db2482118b422435c2faf0
-host_candidate=$ws/.tmp/v2-host-local-e280cbd233/cli-linux-x64/bin/opencode
+host_oid=8bceade7b93d0b219b73046b6ec987a4bdae0dd1
+host_checkout_oid=8bceade7b93d0b219b73046b6ec987a4bdae0dd1
+host_hash=5c37f4a4ef64f63e01027acb79d9863cd6e98dba47195f26031a2f3a04b7427b
+old_host_hash=0b1229f4634737474f93564e91ba51e4ad09e6a58c82fa84dcad5ea8bea4523a
+host_candidate=$ws/.tmp/v2-host-local-8bceade7b9/cli-linux-x64/bin/opencode
 paths=(dist packages/lsp-tools-mcp/dist packages/lsp-daemon/dist packages/git-bash-mcp/dist packages/shared-skills/skills)
 
 fail() {
