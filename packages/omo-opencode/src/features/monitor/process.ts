@@ -14,11 +14,14 @@ export interface MonitoredProcess {
   exited: Promise<ExitResult>
   stdout: ReadableStream<Uint8Array>
   stderr: ReadableStream<Uint8Array>
+  /** Present when the process outlives this plugin instance: lets go of it without ending it. */
+  detach?(): void
 }
 
 export type ExitResult =
   | { code: number | null; signal: string | null; terminationReason?: never; maxRuntimeMs?: never }
   | { code: null; signal: "SIGALRM"; terminationReason: "timeout"; maxRuntimeMs: number }
+  | { code: null; signal: null; terminationReason: "lost"; maxRuntimeMs?: never }
 interface SpawnedMonitorProcess {
   readonly exited: Promise<number>
   readonly stdout: ReadableStream<Uint8Array>
@@ -39,9 +42,9 @@ type SpawnFunction = (
   },
 ) => SpawnedMonitorProcess
 
-const KILL_GRACE_MS = 5_000
+export const KILL_GRACE_MS = 5_000
 
-function killProcessGroup(pid: number, signal: NodeJS.Signals | 0): void {
+export function killProcessGroup(pid: number, signal: NodeJS.Signals | 0): void {
   try {
     process.kill(-pid, signal)
   } catch (error) {

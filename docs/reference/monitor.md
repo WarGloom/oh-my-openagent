@@ -174,6 +174,14 @@ Each output line is prefixed with its stream and sequence number, such as `[stdo
 
 When a monitor exceeds `monitor.max_runtime_ms`, the process group is stopped and the terminal notification says `Status: exited (signal=SIGALRM, terminationReason=timeout)`, followed by `Monitor exceeded max_runtime_ms=<value> and was stopped. Configure via monitor.max_runtime_ms.` Normal exits continue to report their exit code or signal without a timeout reason.
 
+## Server Restarts
+
+On an OpenCode 2.x host that lets plugins run commands in its process daemon, a monitor outlives a plugin reload and a planned restart (`opencode service stop --handoff`, then `start`). Its process keeps running, and the next plugin instance delivers what the previous one did not, including lines and an exit from while no server ran. The ID, start time, runtime cap and monitor count carry over. `monitor_output` reads the output again from its beginning, so `captured_at` then shows the time of that read.
+
+After a server crash, a reboot or a stop without `--handoff`, the process is gone. The session then gets one notice with `Status: failed (terminationReason=lost)`.
+
+On such a host stdout and stderr share one file, so every line carries the `stdout` label. On other hosts a monitor is a child process of the server and ends with it.
+
 ## MVP Limitations
 
 Monitor is intentionally narrow in this release.
@@ -181,7 +189,7 @@ Monitor is intentionally narrow in this release.
 - No stdin.
 - No PTY.
 - No interactive commands.
-- No persistence or recovery across plugin reloads. State is in memory only.
+- A monitor survives a server restart only on an OpenCode 2.x host that runs plugin commands in its process daemon.
 - A subagent can start a monitor. Its direct parent owns delivery, retention, cleanup, and capacity.
 - The initiating subagent keeps access to monitors it started. It cannot access sibling monitors.
 - No auto-restart.

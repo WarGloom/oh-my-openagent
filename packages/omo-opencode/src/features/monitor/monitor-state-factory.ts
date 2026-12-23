@@ -20,6 +20,7 @@ import {
   MONITOR_OUTPUT_USER_MESSAGE_IN_PROGRESS_WINDOW_MS,
 } from "./manager-internals"
 import { MonitorOutputInjector } from "./output-injector"
+import type { MonitorSettlement } from "./output-injector-types"
 import { createMonitorPipeline } from "./pipeline"
 import { spawnMonitoredProcess, type MonitoredProcess } from "./process"
 import { MonitorRingBuffer } from "./ring-buffer"
@@ -35,6 +36,7 @@ interface MonitorStateFactoryInput {
   injector: MonitorInjector
   config: typeof DEFAULT_MONITOR_CONFIG
   logger: typeof log
+  deliveredSeq?: number
 }
 
 export function createMonitorState(input: MonitorStateFactoryInput): InternalMonitorState {
@@ -54,6 +56,7 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
       stdout: monitoredProcess.stdout,
       stderr: monitoredProcess.stderr,
       log: (error) => logger("[monitor] pipeline error", error),
+      deliveredSeq: input.deliveredSeq,
     },
   )
 
@@ -99,15 +102,15 @@ export function observeProcessExit(
       }
 
       state.pipeline.stop()
-      state.record.status = "exited"
+      state.record.status = result.terminationReason === "lost" ? "failed" : "exited"
       if (result.code !== null) {
         state.record.exitCode = result.code
       }
       if (result.signal !== null) {
         state.record.signal = result.signal
       }
+      state.record.terminationReason = result.terminationReason
       if (result.terminationReason === "timeout") {
-        state.record.terminationReason = result.terminationReason
         state.record.maxRuntimeMs = result.maxRuntimeMs
       }
       state.record.counters = state.ring.getCounters()
@@ -163,6 +166,7 @@ export function createMonitorInjector(
     readonly config: typeof DEFAULT_MONITOR_CONFIG
   },
   scheduleFlush: (monitorId: string, delayMs: number, operation: () => Promise<void>) => void,
+  onSettled: (settled: MonitorSettlement) => void,
 ): MonitorInjector {
   const { pluginContext } = options
 
@@ -177,5 +181,6 @@ export function createMonitorInjector(
     batchLimits: { lines: options.config.batch_max_lines, bytes: options.config.batch_max_bytes },
     ...(options.nativeSteerDelivery === true ? { nativeSteerDelivery: true } : {}),
     scheduleFlush,
+    onSettled,
   })
 }

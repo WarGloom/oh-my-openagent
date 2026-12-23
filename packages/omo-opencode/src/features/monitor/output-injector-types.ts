@@ -8,6 +8,13 @@ import type { MonitorRecord, OutputBatch } from "./types"
 
 export type MonitorPromptClient = PromptDispatchClient & InternalPromptDispatchArgs<PromptAsyncInput>["client"]
 
+export type MonitorSettlement = {
+  readonly monitorId: string
+  readonly through: number
+  readonly batchSeq: number
+  readonly ended: boolean
+}
+
 export type MonitorOutputInjectorDeps = {
   readonly client: MonitorPromptClient
   readonly directory: string
@@ -26,6 +33,8 @@ export type MonitorOutputInjectorDeps = {
   readonly dispatchInternalPrompt?: (
     args: InternalPromptDispatchArgs<PromptAsyncInput>,
   ) => Promise<InternalPromptDispatchResult>
+  /** Everything up to `through` is settled for the session; `ended` when that includes the end of the monitor. */
+  readonly onSettled?: (settled: MonitorSettlement) => void
   readonly now?: () => number
   readonly settleAfterSessionIdle?: () => Promise<void>
   readonly scheduleFlush?: (monitorId: string, delayMs: number, operation: () => Promise<void>) => void

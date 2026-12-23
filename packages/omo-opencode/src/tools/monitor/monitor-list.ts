@@ -1,6 +1,6 @@
 import { tool, type ToolDefinition } from "@opencode-ai/plugin/tool"
 import type { MonitorManager, MonitorRecord, MonitorStatus } from "../../features/monitor"
-import { formatTimeoutTermination } from "../../features/monitor/envelope"
+import { formatTimeoutTermination, LOST_TERMINATION } from "../../features/monitor/envelope"
 
 interface MonitorListArgs {
   include_exited?: boolean
@@ -35,6 +35,10 @@ function formatMonitor(record: MonitorRecord) {
         maxRuntimeMs: record.maxRuntimeMs,
         terminationMessage: formatTimeoutTermination(record.maxRuntimeMs),
       }),
+    ...(record.terminationReason === "lost" && {
+      terminationReason: record.terminationReason,
+      terminationMessage: LOST_TERMINATION,
+    }),
     counters: {
       matched: record.counters.matchedLines,
       unmatched: record.counters.unmatchedLines,
@@ -60,6 +64,7 @@ Returns id, label, mode, startedAt, status, exitCode and signal when available, 
     execute: async (args: MonitorListArgs, toolContext): Promise<string> => {
       const sessionID = ctx.sessionID || (toolContext as MonitorToolContext).sessionID
       const includeExited = args.include_exited ?? false
+      await manager.whenLoaded?.()
       const records = manager.list(sessionID)
       const monitors = records
         .filter((record) => includeExited || !hiddenStatuses.has(record.status))

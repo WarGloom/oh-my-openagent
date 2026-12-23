@@ -295,7 +295,8 @@ export type V2AgentEditor = {
 }
 
 export type V2AgentDomain = {
-  readonly list: () => Promise<V2Listed<V2AgentInfo>>
+  /** Another `location` is opened when it is not open yet. */
+  readonly list: (input?: { readonly location?: { readonly directory: string } }) => Promise<V2Listed<V2AgentInfo>>
   readonly transform: (callback: (editor: V2AgentEditor) => void) => Promise<V2Registration>
   readonly reload: () => Promise<void>
 }
@@ -684,6 +685,42 @@ export type V2MessageDomain = {
   }>
 }
 
+export type V2ShellInfo = {
+  readonly id: string
+  readonly status: "running" | "exited" | "timeout" | "killed"
+  readonly pid?: number
+  readonly exit?: number
+  readonly signal?: string
+}
+
+type V2RequestOptions = { readonly signal?: AbortSignal }
+
+/** Commands in the host's process daemon. `get` and `output` fail with `Shell.NotFoundError` only when it is gone. */
+export type V2ShellCommands = {
+  readonly create: (input: {
+    readonly command: string
+    readonly cwd?: string
+    readonly timeout?: number
+    readonly metadata?: Readonly<Record<string, unknown>>
+  }) => Promise<{ readonly data: V2ShellInfo }>
+  readonly get: (input: { readonly id: string }, options?: V2RequestOptions) => Promise<{ readonly data: V2ShellInfo }>
+  readonly output: (
+    input: { readonly id: string; readonly cursor?: number; readonly limit?: number },
+    options?: V2RequestOptions,
+  ) => Promise<{ readonly data: { readonly output: string; readonly cursor: number; readonly size: number } }>
+  readonly remove: (input: { readonly id: string }) => Promise<void>
+}
+
+export type V2ShellCreateEvent = { command: string; shell: string; env: Record<string, string | undefined> }
+
+/** Hosts that predate the commands offer only the hook. */
+export type V2ShellDomain = Partial<V2ShellCommands> & {
+  readonly hook: (
+    name: "create.before",
+    callback: (event: V2ShellCreateEvent) => Promise<void> | void,
+  ) => Promise<V2Registration>
+}
+
 export type V2CommandInvocation = {
   readonly invocationID: string
   readonly agent: string
@@ -798,6 +835,7 @@ export type V2PluginContext = {
   readonly message?: V2MessageDomain
   readonly event: V2EventDomain
   readonly permission: V2PermissionDomain
+  readonly shell?: V2ShellDomain
   readonly storage?: V2StorageDomain
   readonly worktree?: NativeWorktreeDomain
 }

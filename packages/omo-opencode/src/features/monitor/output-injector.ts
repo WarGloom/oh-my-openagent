@@ -212,6 +212,17 @@ export class MonitorOutputInjector {
     this.deliveredThrough.set(record.id, batch.batchSeq)
     pending.batches = pending.batches.filter((entry) => !originals.includes(entry))
     if (pending.batches.length === 0) this.pending.delete(record.id)
+    this.deps.onSettled?.({
+      monitorId: record.id,
+      through: Math.max(0, ...originals.map((entry) => entry.batch.lines.at(-1)?.seq ?? 0)),
+      batchSeq: batch.batchSeq,
+      ended: !batch.stillRunning,
+    })
+  }
+
+  /** Resolves when no delivery is on its way, so that every settled one has been reported. */
+  async whenIdle(): Promise<void> {
+    await Promise.allSettled(this.inFlightFlushes.values())
   }
 
   private pendingFor(sessionID: string): PendingMonitorOutput[] {

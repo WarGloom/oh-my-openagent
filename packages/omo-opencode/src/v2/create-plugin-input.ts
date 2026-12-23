@@ -7,7 +7,9 @@ import type { V2BackgroundLifecycle } from "./background-lifecycle"
 import type { NativeBackgroundJobs } from "../features/background-agent/native-lifecycle"
 import { attachNativeSkillState } from "./native-skill-state"
 import type { DashboardOwners } from "./dashboard-projection"
+import { createNativeMonitorHost } from "./native-monitor-host"
 import { bindNativeTeamWorktrees, createNativeTeamWorktrees } from "./native-team-worktrees"
+import type { DurableMonitorHost } from "../features/monitor/durable-host"
 
 type V1Shell = PluginInput["$"]
 const v2Inputs = new WeakSet<PluginInput>()
@@ -33,6 +35,11 @@ export function getV2DashboardOwners(context: V2PluginContext): DashboardOwners 
 
 export function getV2SessionEnvironment(input: PluginInput) {
   return sessionEnvironments.get(input)
+}
+
+export function getV2MonitorHost(input: PluginInput): DurableMonitorHost | undefined {
+  const context = nativeContexts.get(input)
+  return context && createNativeMonitorHost(context)
 }
 
 export function getV2SessionParent(input: PluginInput) {

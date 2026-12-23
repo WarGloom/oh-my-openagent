@@ -40,12 +40,15 @@ export interface MonitorRecord {
   status: MonitorStatus
   exitCode?: number
   signal?: string
-  terminationReason?: "timeout"
+  /** `lost`: the process is gone and its exit status is unknown. */
+  terminationReason?: "timeout" | "lost"
   maxRuntimeMs?: number
   counters: MonitorCounters
 }
 
 export interface MonitorManager {
+  /** Resolves when the monitors that an earlier server or plugin instance started are listed again. */
+  whenLoaded?(): Promise<void>
   onVisibleChange(listener: (sessionID: string) => void): () => void
   start(opts: MonitorStartOpts): Promise<MonitorRecord>
   stop(id: MonitorId): Promise<void>

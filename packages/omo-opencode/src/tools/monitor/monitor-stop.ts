@@ -25,6 +25,7 @@ export function createMonitorStop(manager: MonitorManager, _ctx?: unknown): Tool
       monitor_id: tool.schema.string().describe("Monitor ID to stop"),
     },
     async execute(args: MonitorStopArgs, toolContext: MonitorToolContext): Promise<string> {
+      await manager.whenLoaded?.()
       const record = manager.get(args.monitor_id)
 
       if (!record) {

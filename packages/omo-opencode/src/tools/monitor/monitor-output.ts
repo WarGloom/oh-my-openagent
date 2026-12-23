@@ -40,6 +40,7 @@ Returns output lines and drop counters, plus terminal status if the monitor ende
     },
     async execute(args: MonitorOutputArgs, toolContext): Promise<string> {
       const ctx = toolContext as MonitorOutputToolContext
+      await manager.whenLoaded?.()
       const record = manager.get(args.monitor_id)
 
       if (!record || !manager.list(ctx.sessionID).some((monitor) => monitor.id === record.id)) {

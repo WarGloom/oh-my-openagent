@@ -18,6 +18,8 @@ interface MonitorPipelineDeps {
   stdout: ReadableStream<Uint8Array>
   stderr: ReadableStream<Uint8Array>
   log(error: unknown): void
+  /** A replay fills the ring again, but matching lines up to this sequence number were delivered already. */
+  deliveredSeq?: number
 }
 
 interface MonitorPipeline {
@@ -56,7 +58,7 @@ export function createMonitorPipeline(
 
     const matched = components.filter.matches(outputLine.text)
     components.ring.push(outputLine, matched)
-    if (matched) {
+    if (matched && outputLine.seq > (deps.deliveredSeq ?? 0)) {
       components.batcher.push(outputLine)
     }
   }

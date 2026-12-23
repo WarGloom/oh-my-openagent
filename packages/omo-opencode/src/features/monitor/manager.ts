@@ -2,7 +2,9 @@ import { registerManagerForCleanup, unregisterManagerForCleanup } from "../backg
 import { log } from "../../shared"
 import type { SchedulerDeps, TimerHandle } from "./batcher"
 import { MonitorBatcher } from "./batcher"
-import { createMonitorFilter } from "./filter"
+import type { StoredMonitor } from "./durable-host"
+import { DurableMonitors } from "./durable-monitors"
+import { createMonitorFilter, type MonitorFilter } from "./filter"
 import {
   DEFAULT_MONITOR_CONFIG,
   createEmptyCounters,
@@ -18,6 +20,7 @@ import {
   observeProcessExit,
   spawnMonitorProcess,
 } from "./monitor-state-factory"
+import type { MonitoredProcess } from "./process"
 import { MonitorRingBuffer } from "./ring-buffer"
 import type {
   MonitorId,
@@ -31,6 +34,17 @@ import type {
 } from "./types"
 
 export type { MonitorManagerDeps, MonitorManagerOptions }
+
+// On a plugin reload the host holds a delivery back until the reload is over, and the reload waits for this shutdown.
+const SHUTDOWN_DELIVERY_WAIT_MS = 2_000
+
+type MonitorTracking = {
+  readonly record: Omit<MonitorRecord, "status" | "counters">
+  readonly initiatorSessionId: string
+  readonly process: MonitoredProcess
+  readonly filter: MonitorFilter
+  readonly resume?: Pick<StoredMonitor, "deliveredSeq" | "batchSeq">
+}
 
 export class MonitorCapacityError extends Error {
   readonly name = "MonitorCapacityError"
@@ -53,8 +67,12 @@ export class MonitorManager implements MonitorManagerContract {
   private readonly registerCleanup: typeof registerManagerForCleanup
   private readonly unregisterCleanup: typeof unregisterManagerForCleanup
   private readonly logger: typeof log
+  private readonly durable?: DurableMonitors
+  private readonly loaded: Promise<void>
+  private readonly starting = new Set<Promise<unknown>>()
+  private readonly reservedBySession = new Map<string, number>()
   private defaultInjector?: InternalMonitorState["injector"]
-  private shutdownTriggered = false
+  private stopping?: Promise<void>
 
   constructor(private readonly options: MonitorManagerOptions) {
     this.config = { ...DEFAULT_MONITOR_CONFIG, ...options.config }
@@ -63,9 +81,24 @@ export class MonitorManager implements MonitorManagerContract {
     this.unregisterCleanup = options.deps?.unregisterManagerForCleanup ?? unregisterManagerForCleanup
     this.logger = options.deps?.log ?? log
     this.registerCleanup(this)
+    if (options.durableHost) this.durable = new DurableMonitors(options.durableHost, this.logger)
+    this.loaded = this.durable ? this.restore(this.durable) : Promise.resolve()
   }
 
-  async start(opts: MonitorStartOpts): Promise<MonitorRecord> {
+  whenLoaded(): Promise<void> {
+    return this.loaded
+  }
+
+  start(opts: MonitorStartOpts): Promise<MonitorRecord> {
+    const started = this.startMonitor(opts)
+    this.starting.add(started)
+    const settled = () => void this.starting.delete(started)
+    started.then(settled, settled)
+    return started
+  }
+
+  private async startMonitor(opts: MonitorStartOpts): Promise<MonitorRecord> {
+    await this.loaded
     if (this.isBackgroundSession(opts.parentSessionId)) {
       throw new Error("monitor_start is not available from a background session")
     }
@@ -83,46 +116,81 @@ export class MonitorManager implements MonitorManagerContract {
       : undefined
     const ownerSessionId = trustedParent ?? opts.parentSessionId
     const env = this.options.environment ? await this.options.environment(opts.parentSessionId) : undefined
+    if (this.stopping) throw new Error("The monitor manager was replaced")
     this.assertSessionCapacity(ownerSessionId)
 
-    const monitoredProcess = spawnMonitorProcess(this.options.deps, {
-      command: opts.command,
-      maxRuntimeMs: this.config.max_runtime_ms,
-      env,
-    })
-    const ring = new MonitorRingBuffer({ ringMaxLines: this.config.ring_max_lines })
-    const batcher = new MonitorBatcher({
-      batchMaxLines: this.config.batch_max_lines,
-      batchMaxBytes: this.config.batch_max_bytes,
-      flushIntervalMs: this.config.flush_interval_ms,
-      scheduler: this.scheduler,
-    })
-
-    const record: MonitorRecord = {
+    const record = {
       id,
       command: opts.command,
       label: opts.label ?? id,
       mode: opts.mode ?? "idle",
       parentSessionId: ownerSessionId,
       startedAt: new Date(this.scheduler.now()),
-      status: "running",
-      counters: ring.getCounters(),
     }
+    const initiatorSessionId = opts.parentSessionId
+    const maxRuntimeMs = this.config.max_runtime_ms
+    const durable = this.durable
+    const process = durable
+      ? await this.reserveCapacity(ownerSessionId, () =>
+          durable.start(
+            {
+              ...record,
+              ...(opts.matchPattern === undefined ? {} : { matchPattern: opts.matchPattern }),
+              initiatorSessionId,
+              startedAt: record.startedAt.getTime(),
+              maxRuntimeMs,
+            },
+            env,
+          ),
+        )
+      : spawnMonitorProcess(this.options.deps, { command: opts.command, maxRuntimeMs, env })
+    return this.track({ record, initiatorSessionId, process, filter: filterResult.filter })
+  }
+
+  private async restore(durable: DurableMonitors): Promise<void> {
+    try {
+      for (const { stored, process } of await durable.takeOver(this)) {
+        const { id, command, label, mode, parentSessionId, initiatorSessionId, matchPattern } = stored
+        const { filter, error } = createMonitorFilter(matchPattern, {
+          patternMaxLength: Math.max(this.config.pattern_max_length, matchPattern?.length ?? 0),
+        })
+        if (!filter) throw new Error(`Stored match pattern of ${id} was rejected: ${error}`)
+        const record = { id, command, label, mode, parentSessionId, startedAt: new Date(stored.startedAt) }
+        this.track({ record, initiatorSessionId, process, filter, resume: stored })
+      }
+    } catch (error) {
+      this.logger("[monitor] Failed to restore monitors", { error })
+    }
+  }
+
+  private track(input: MonitorTracking): MonitorRecord {
+    const ring = new MonitorRingBuffer({ ringMaxLines: this.config.ring_max_lines })
+    const batcher = new MonitorBatcher({
+      batchMaxLines: this.config.batch_max_lines,
+      batchMaxBytes: this.config.batch_max_bytes,
+      flushIntervalMs: this.config.flush_interval_ms,
+      scheduler: this.scheduler,
+      lastBatchSeq: input.resume?.batchSeq,
+    })
+    const record: MonitorRecord = { ...input.record, status: "running", counters: ring.getCounters() }
 
     const scheduleFlush = (monitorId: string, delayMs: number, operation: () => Promise<void>) =>
       this.scheduleFlush(monitorId, delayMs, operation)
     const injector = this.options.deps?.createInjector?.(record, scheduleFlush) ??
-      (this.defaultInjector ??= createMonitorInjector({ ...this.options, config: this.config }, scheduleFlush))
+      (this.defaultInjector ??= createMonitorInjector({ ...this.options, config: this.config }, scheduleFlush, (settled) =>
+        this.durable?.settle(settled),
+      ))
     const state = createMonitorState({
       record,
-      initiatorSessionId: opts.parentSessionId,
-      monitoredProcess,
-      filter: filterResult.filter,
+      initiatorSessionId: input.initiatorSessionId,
+      monitoredProcess: input.process,
+      filter: input.filter,
       ring,
       batcher,
       injector,
       config: this.config,
       logger: this.logger,
+      deliveredSeq: input.resume?.deliveredSeq,
     })
 
     this.addMonitor(state)
@@ -233,6 +301,8 @@ export class MonitorManager implements MonitorManagerContract {
   }
 
   async stopSessionMonitors(sessionId: string): Promise<void> {
+    // A monitor that the host still starts, or that is still loaded, is not listed yet.
+    if (this.durable) await Promise.allSettled([this.loaded, ...this.starting])
     const ids = [...(this.monitorsByParentSession.get(sessionId) ?? [])]
     await Promise.all(ids.map((id) => this.stop(id)))
     for (const id of ids) {
@@ -253,23 +323,51 @@ export class MonitorManager implements MonitorManagerContract {
     }
   }
 
+  /** Lets go of the monitors. Does not wait out a delivery that the host holds back; `release` does. */
   async shutdown(): Promise<void> {
-    if (this.shutdownTriggered) {
-      return
+    const released = this.release()
+    if (!this.durable) return released
+    const timeout = Promise.withResolvers<void>()
+    const timer = setTimeout(timeout.resolve, SHUTDOWN_DELIVERY_WAIT_MS)
+    try {
+      await Promise.race([released, timeout.promise])
+    } finally {
+      clearTimeout(timer)
     }
-    this.shutdownTriggered = true
+  }
 
+  /** Resolves when every delivery on its way is stored, so that the next instance does not repeat it. */
+  release(): Promise<void> {
+    return (this.stopping ??= this.close())
+  }
+
+  private async close(): Promise<void> {
     for (const id of [...this.scheduledFlushTimers.keys()]) {
       this.clearScheduledFlush(id)
     }
 
+    // A start that already reached the host has to leave its record, or nothing would find the process again.
+    if (this.durable) await Promise.allSettled(this.starting)
     const states = [...this.monitors.values()]
-    await Promise.all(states.map((state) => this.stop(state.record.id)))
+    await Promise.all(states.map((state) => (state.process.detach ? this.detach(state) : this.stop(state.record.id))))
+    if (this.durable) {
+      await this.defaultInjector?.whenIdle?.()
+      await this.durable.flush()
+      await this.durable.close()
+    }
     const parentSessionIDs = [...this.monitorsByParentSession.keys()]
     this.monitors.clear()
     this.monitorsByParentSession.clear()
     for (const sessionID of parentSessionIDs) this.notifyVisibleChange(sessionID)
     this.unregisterCleanup(this)
+  }
+
+  /** Leaves the process and its record to the next instance, which delivers what this one did not. */
+  private detach(state: InternalMonitorState): void {
+    state.stopped = true
+    state.batcher.destroy()
+    state.process.detach?.()
+    state.pipeline.stop()
   }
 
   private createId(): MonitorId {
@@ -278,6 +376,7 @@ export class MonitorManager implements MonitorManagerContract {
 
   private scheduleFlush(monitorId: string, delayMs: number, operation: () => Promise<void>): void {
     this.clearScheduledFlush(monitorId)
+    if (this.stopping) return
     const timer = this.scheduler.setTimer(() => {
       this.scheduledFlushTimers.delete(monitorId)
       void operation().catch((error) => {
@@ -305,8 +404,19 @@ export class MonitorManager implements MonitorManagerContract {
     this.notifyVisibleChange(state.record.parentSessionId)
   }
 
+  /** Counts a monitor against its session's limit while the host still starts it. */
+  private async reserveCapacity<T>(sessionId: string, start: () => Promise<T>): Promise<T> {
+    this.reservedBySession.set(sessionId, (this.reservedBySession.get(sessionId) ?? 0) + 1)
+    try {
+      return await start()
+    } finally {
+      this.reservedBySession.set(sessionId, (this.reservedBySession.get(sessionId) ?? 1) - 1)
+    }
+  }
+
   private assertSessionCapacity(sessionId: string): void {
-    const activeCount = this.getActiveMonitorCounts().get(sessionId) ?? 0
+    const activeCount =
+      (this.getActiveMonitorCounts().get(sessionId) ?? 0) + (this.reservedBySession.get(sessionId) ?? 0)
 
     if (activeCount >= this.config.max_monitors_per_session) {
       throw new MonitorCapacityError(activeCount, this.config.max_monitors_per_session)
@@ -329,6 +439,8 @@ export class MonitorManager implements MonitorManagerContract {
       return
     }
     state.injector.discardMonitor?.(id)
+    // Its notice can still be undelivered here; nobody waits for it any more.
+    this.durable?.end(id)
     const sessionId = state.record.parentSessionId
     const ids = this.monitorsByParentSession.get(sessionId)
     this.notifyVisibleChange(sessionId)

@@ -27,6 +27,7 @@ import {
   getV2BackgroundLifecycle,
   getV2SessionAgentLookup,
   getV2SessionEnvironment,
+  getV2MonitorHost,
   getV2SessionParent,
   isV2PluginInput,
 } from "./v2/create-plugin-input"
@@ -127,6 +128,7 @@ export function createManagers(args: {
           ? {
               environment: getV2SessionEnvironment(ctx),
               nativeSteerDelivery: true,
+              durableHost: getV2MonitorHost(ctx),
               deps: { getSessionParent: getV2SessionParent(ctx) },
             }
           : {}),

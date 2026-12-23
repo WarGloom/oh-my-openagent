@@ -9,6 +9,7 @@ import type {
   PromptDispatchClient,
 } from "@oh-my-opencode/utils/prompt-async-gate/types"
 import { MonitorBatcher, type SchedulerDeps, type TimerHandle } from "./batcher"
+import type { DurableMonitorHost } from "./durable-host"
 import { createMonitorPipeline } from "./pipeline"
 import { spawnMonitoredProcess, type MonitoredProcess } from "./process"
 import { MonitorRingBuffer } from "./ring-buffer"
@@ -23,6 +24,7 @@ export interface MonitorInjector {
   hasPendingTerminalOutput?(monitorId: string): boolean
   acknowledgeOutput?(record: MonitorRecord, lines: readonly OutputLine[], terminalObserved: boolean): void
   discardMonitor?(monitorId: string): void
+  whenIdle?(): Promise<void>
 }
 
 export interface InternalMonitorState {
@@ -56,6 +58,8 @@ export interface MonitorManagerOptions {
   readonly environment?: (sessionID: string) => Promise<Readonly<Record<string, string>> | undefined>
   /** Set only for an OpenCode 2.x plugin input, whose host steers internal prompts at safe step boundaries. */
   readonly nativeSteerDelivery?: boolean
+  /** Absent where a monitor can only be a child process of this server. */
+  readonly durableHost?: DurableMonitorHost
   config?: Partial<MonitorConfig>
   deps?: MonitorManagerDeps
 }

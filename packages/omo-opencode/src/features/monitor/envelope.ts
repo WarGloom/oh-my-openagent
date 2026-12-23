@@ -5,6 +5,9 @@ export function formatTimeoutTermination(maxRuntimeMs: number): string {
   return `Monitor exceeded max_runtime_ms=${maxRuntimeMs} and was stopped. Configure via monitor.max_runtime_ms.`
 }
 
+export const LOST_TERMINATION =
+  "The monitor stopped: its process is gone and its exit status is unknown (server crash, reboot, or stopped from outside). Start it again if you still need it."
+
 export function formatMonitorBatch(
   record: Pick<
     MonitorRecord,
@@ -63,6 +66,10 @@ function formatStatus(
 
   if (record.terminationReason === "timeout" && record.maxRuntimeMs !== undefined) {
     return `Status: exited (signal=${record.signal}, terminationReason=timeout)\n${formatTimeoutTermination(record.maxRuntimeMs)}`
+  }
+
+  if (record.terminationReason === "lost") {
+    return `Status: failed (terminationReason=lost)\n${LOST_TERMINATION}`
   }
 
   if (record.signal !== undefined) {
