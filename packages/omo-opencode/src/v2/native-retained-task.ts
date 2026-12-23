@@ -111,7 +111,7 @@ export async function recoverNativeTask(
     if (!anchor || anchor.revoked || anchor.status === "cancelled")
       throw new NativeContinuationRecoveryError("provisioning anchor revoked or unavailable")
   }
-  const receipts = await owner.domain.reconcile({ parentSessionID: request.parentSessionID })
+  const receipts = await owner.domain.reconcile({ parentSessionID: request.parentSessionID, scope: "recovery" })
   if (
     receipts.some(
       (entry) =>

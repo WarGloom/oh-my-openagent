@@ -110,6 +110,6 @@ export type NativeSubagentDomain = {
     options?: { readonly signal?: AbortSignal },
   ) => Promise<{ readonly receipt: NativeSubagentReceipt; readonly timedOut: boolean }>
   readonly cancel: (input: NativeSubagentTarget) => Promise<NativeSubagentReceipt>
-  readonly reconcile: (input?: { readonly parentSessionID?: string }) => Promise<readonly NativeSubagentReceipt[]>
+  readonly reconcile: (input?: { readonly parentSessionID?: string; readonly scope?: "recovery" }) => Promise<readonly NativeSubagentReceipt[]>
   readonly ready: (input: { readonly run: NativeSubagentRun }) => Promise<NativeSubagentReceipt>
 }

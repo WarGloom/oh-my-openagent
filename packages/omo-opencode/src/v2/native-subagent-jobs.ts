@@ -12,6 +12,7 @@ import { lowerReasoningForModel } from "../shared/agent-variant"
 import type { V2PluginContext } from "./context-types"
 import type { NativeSubagentDomain, NativeSubagentReceipt, NativeSubagentSkillSelection } from "./native-subagent-types"
 import { recoverNativeTask } from "./native-retained-task"
+import { restoreNativeSubagents } from "./native-subagent-restore"
 import { PreModelSkillAcceptanceError } from "../features/background-agent/parent-visible-error-sanitizer"
 import { assertRequiredModel, requiredModelFromMetadata } from "../shared/delegated-executor-requirement"
 import { enforceNativeExecutorRequirement } from "./native-executor-requirement"
@@ -270,68 +271,18 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
     return result.receipt
   }
 
-  async restore(
+  restore(
     tasks: readonly BackgroundTask[],
     reconciled: (states: readonly NativeRestoredTask[]) => Promise<void>,
     settled: readonly BackgroundTask[] = [],
   ): Promise<void> {
-    if (this.stopped) return
-    const reconciliation = await this.domain.reconcile().catch((error: unknown) => {
-      log("[v2] Native subagent reconciliation failed", { severity: "error", error: String(error) })
-      return []
+    return restoreNativeSubagents({ tasks, reconciled, settled }, {
+      domain: this.domain,
+      stopped: () => this.stopped,
+      fail: (task, error) => this.failRecovery(task, error),
+      resume: (state) => this.resumeRestored(state),
+      replay: (state) => this.replay(state),
     })
-    const receipts = new Map(reconciliation.map((entry) => [entry.admissionID, entry]))
-    const states: NativeRestoredTask[] = []
-    for (const task of [...tasks, ...settled]) {
-      if (this.stopped) return
-      const admissionID = task.nativeAdmissionID
-      if (!admissionID) continue
-      const receipt = await (async () => {
-        try {
-          const found = receipts.get(admissionID) ?? (await this.domain.get({ admissionID }))
-          if (!found) throw new Error(`Native admission missing during restoration: ${task.nativeAdmissionID}`)
-          return found
-        } catch (error) {
-          return this.failRecovery(task, error)
-        }
-      })()
-      if (!receipt) continue
-      states.push({ task, receipt })
-      task.nativeRun = receipt.run
-      if (receipt.run && (receipt.status === "running" || receipt.status === "accepted")) task.status = "running"
-      if (!receipt.run) {
-        task.status = receipt.status === "prepared" ? "pending" : "error"
-        if (task.status === "error") task.error = receipt.error ?? "Native authorization did not finish before restart"
-      }
-    }
-    if (this.stopped) return
-    await reconciled(states)
-    const live = ({ receipt }: NativeRestoredTask) => receipt.status === "running" || receipt.status === "accepted"
-    for (const state of states.filter(live)) {
-      if (this.stopped) return
-      await this.resumeRestored(state)
-    }
-    // `ready` finds an admission by scanning every admission, so replaying the reports of thousands of settled ones takes
-    // minutes. Sweep them after restore returns, so that queued launches and continuations do not wait behind it.
-    void this.sweepSettled(
-      states.filter((state) => !live(state)),
-      new Set(settled),
-    )
-  }
-
-  private async sweepSettled(
-    states: readonly NativeRestoredTask[],
-    unowned: ReadonlySet<BackgroundTask>,
-  ): Promise<void> {
-    try {
-      for (const state of states) {
-        if (this.stopped) return
-        if (unowned.has(state.task)) await this.replay(state)
-        else await this.resumeRestored(state)
-      }
-    } catch (error) {
-      log("[v2] Settled native admission sweep failed", { severity: "error", error: String(error) })
-    }
   }
 
   private async resumeRestored({ task, receipt }: NativeRestoredTask): Promise<void> {
@@ -340,7 +291,7 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
     // The settled sweep outlives restore, so a continuation can move this very task object (BackgroundManager.queueNativeResume
     // assigns its new admission to it) to another generation. Only the replay of the restored run is still owed then: the
     // task's own state, and failing it, now belong to the continuation.
-    const restored = () => task.nativeRun?.generation === run.generation
+    const restored = () => task.nativeAdmissionID === receipt.admissionID && task.nativeRun?.generation === run.generation
     if (restored()) {
       try {
         await enforceNativeExecutorRequirement(this.context, task)
@@ -372,7 +323,7 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
     try {
       await this.domain.ready({ run })
     } catch (error) {
-      if (task.nativeRun?.generation === run.generation) {
+      if (task.nativeAdmissionID === receipt.admissionID && task.nativeRun?.generation === run.generation) {
         await this.failRecovery(task, error)
         return
       }
@@ -416,6 +367,7 @@ export class V2NativeSubagentJobs implements NativeBackgroundJobs {
         error: cancelError instanceof Error ? cancelError.message : String(cancelError),
       })
     }
+    if (task.nativeAdmissionID !== failed.admissionID) return failed
     if (!task.nativeRun) {
       task.status = "error"
       task.error = message
