@@ -1,11 +1,18 @@
 import type { V2MailboxAdmission } from "@oh-my-opencode/team-core/team-mailbox/v2-delivery"
 import type { BackgroundManager } from "../features/background-agent/manager"
+import type { BackgroundTask } from "../features/background-agent/types"
 import { isRecord } from "../shared/record-type-guard"
 import type { V2PluginContext } from "./context-types"
 import { nativeSubagentAdmissionID } from "./native-subagent-jobs"
 import type { NativeSubagentReceipt } from "./native-subagent-types"
 
-const managers = new Map<string, { readonly context: V2PluginContext; readonly manager: BackgroundManager }>()
+type TeamOwner = {
+  readonly context: V2PluginContext
+  readonly manager: BackgroundManager
+  readonly load?: (sessionID: string, parentSessionID: string) => Promise<BackgroundTask | undefined>
+}
+
+const managers = new Map<string, TeamOwner>()
 
 function locationKey(projectID: string, directory: string): string {
   return JSON.stringify([projectID, directory])
@@ -19,8 +26,8 @@ function admissionBindingChanged(error: unknown): boolean {
   return isRecord(error) && error._tag === "SubagentAdmission.Conflict" && error.reason === "Admission binding changed"
 }
 
-export function bindNativeTeamJobs(context: V2PluginContext, manager: BackgroundManager): void {
-  managers.set(locationKey(context.location.project.id, context.location.directory), { context, manager })
+export function bindNativeTeamJobs(context: V2PluginContext, manager: BackgroundManager, load?: TeamOwner["load"]): void {
+  managers.set(locationKey(context.location.project.id, context.location.directory), { context, manager, load })
 }
 
 export function unbindNativeTeamJobs(context: V2PluginContext): void {
@@ -49,12 +56,21 @@ export async function admitNativeTeamMessage(
   }
   const parent = await context.session.get({ sessionID: child.parentID })
   // Idle and context hooks also run in the child's worktree Location, which does not own this task.
-  const owner = managers.get(locationKey(parent.projectID, parent.location.directory))
-  const task = owner?.manager.findBySession(message.sessionID)
-  if (!owner?.manager.nativeJobs || !task || task.teamRunId !== identity.teamRunId)
+  const key = locationKey(parent.projectID, parent.location.directory)
+  const owner = managers.get(key)
+  if (!owner?.manager.nativeJobs) throw new Error("Native team member has no matching task owner")
+  const loaded = owner.manager.findBySession(message.sessionID) === undefined
+    ? await owner.load?.(message.sessionID, child.parentID)
+    : undefined
+  if (managers.get(key) !== owner) return false
+  const tracked = owner.manager.findBySession(message.sessionID)
+  const task = tracked ?? loaded
+  if (!task || task.teamRunId !== identity.teamRunId ||
+    (!tracked && (task.status === "running" || task.status === "pending")))
     throw new Error("Native team member has no matching task owner")
   if (!task.nativeProvisioningAdmissionID)
     throw new Error("Native team member has no authenticated provisioning admission")
+  if (!tracked) owner.manager.adoptRetainedTask(task)
   const readReceipt = (invocationID: string) => owner.context.experimental.subagent.get({
     admissionID: nativeSubagentAdmissionID(task.id, invocationID),
   })

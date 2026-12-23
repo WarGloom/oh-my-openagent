@@ -4,6 +4,31 @@ import { cleanupNativeFixtures, cleanups, completedFixture } from "./native-suba
 
 afterEach(cleanupNativeFixtures)
 
+it("replays an owed native report without loading its archived task", async () => {
+  const f = await completedFixture()
+  const receipt = f.rows.get(f.retained.nativeAdmissionID ?? "")
+  if (!receipt?.run) throw new Error("Native fixture has no run")
+  const run = receipt.run
+  const replayed = Promise.withResolvers<typeof run>()
+  const jobs = new V2NativeSubagentJobs(f.context, {
+    ...f.domain,
+    recoveryWork: async () => ({ active: [], reports: [run] }),
+    ready: async ({ run }) => {
+      replayed.resolve(run)
+      return receipt
+    },
+  }, {
+    activateSkills: async () => ({ text: "", activationIDs: [], selections: [] }),
+    restoreSkills: async () => ({ text: "" }),
+    save: async () => {},
+    notifyRecovery: async () => {},
+  })
+  cleanups.push(() => jobs.stop())
+
+  await jobs.restore([], async () => {})
+  expect(await replayed.promise).toEqual(run)
+})
+
 it("keeps 5,224 settled admission reads out of restore and still replays owed reports", async () => {
   // given the aged population of a large Location and a newer host that supports recovery scope
   const f = await completedFixture("completed", "test/model")

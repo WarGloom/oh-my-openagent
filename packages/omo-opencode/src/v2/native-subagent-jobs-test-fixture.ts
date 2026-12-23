@@ -175,9 +175,10 @@ export async function fixture(
     stored.set(task.id, encodeBackgroundTask(task))
     await lifecycle.save(task)
   }
-  const createJobs = () =>
+  const createJobs = (load = (sessionID: string, parentSessionID: string) =>
+    lifecycle.findRetainedTask(sessionID, parentSessionID)) =>
     new V2NativeSubagentJobs(context, domain, {
-      load: (sessionID, parentSessionID) => lifecycle.findRetainedTask(sessionID, parentSessionID),
+      load,
       activateSkills: async () =>
         options.activate
           ? options.activate()

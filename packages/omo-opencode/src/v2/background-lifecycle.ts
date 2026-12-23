@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { setTimeout as delay } from "node:timers/promises"
+import { z } from "zod"
+import { setImmediate, setTimeout as delay } from "node:timers/promises"
 import type { BackgroundManager } from "../features/background-agent/manager"
 import type { NativeBackgroundLifecycle } from "../features/background-agent/native-lifecycle"
 import type { BackgroundTask } from "../features/background-agent/types"
@@ -29,6 +30,11 @@ function isFinished(task: BackgroundTask): boolean {
   return task.status !== "running" && task.status !== "pending"
 }
 
+function archivable(task: BackgroundTask) {
+  return isFinished(task) && task.nativeAdmissionID !== undefined && task.nativeRun !== undefined &&
+    !task.pendingResume
+}
+
 /** The host owns the reports of these runs, so a manager would only track them to clean them up again. */
 function finishedBeforeCleanupAge(task: BackgroundTask): boolean {
   return (
@@ -56,20 +62,38 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
   private readonly idle = new Map<string, V2IdleHookEvent>()
   private stopped = false
   private readonly prefix: string
+  private readonly archivePrefix: string
 
   constructor(
     private readonly context: V2PluginContext,
     private readonly storage: V2StorageDomain,
   ) {
-    this.prefix = `background-task/${encodeURIComponent(context.location.directory)}/`
+    const directory = encodeURIComponent(context.location.directory)
+    this.prefix = `background-task/${directory}/`
+    this.archivePrefix = `background-task-archive/${directory}/`
   }
 
   async load(): Promise<void> {
+    const domain = this.context.experimental.subagent
+    const recovery = this.storage.move && await domain?.recoveryWork?.()
+    const active = new Set(recovery ? recovery.active.map((run) => run.generation) : [])
     let after: string | undefined
     do {
-      const page = await this.storage.scan({ prefix: this.prefix, ...(after ? { after } : {}) })
+      // A legacy page contains full task payloads, including prompts. Bound each synchronous KV read.
+      const page = await this.storage.scan({ prefix: this.prefix, ...(after ? { after } : {}), ...(recovery ? { limit: 16 } : {}) })
       for (const entry of page.entries) {
+        // The local host calls can all resolve without giving the event loop a turn.
+        await setImmediate()
         const task = backgroundTaskRecord.parse(entry.value)
+        if (recovery && archivable(task) && entry.key === this.prefix + task.id &&
+          task.nativeRun && !active.has(task.nativeRun.generation)) {
+          await this.storage.move?.({
+            from: entry.key,
+            to: this.archivePrefix + task.id,
+            expected: z.json().parse(entry.value),
+          })
+          continue
+        }
         if (task.sessionId) this.taskIDs.set(task.sessionId, task.id)
         if (task.deliveredNoticeID) this.delivered.set(task.id, task.deliveredNoticeID)
         if (
@@ -133,7 +157,9 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
 
   connect(manager: BackgroundManager): void {
     this.manager = manager
-    bindNativeTeamJobs(this.context, manager)
+    bindNativeTeamJobs(this.context, manager, (sessionID, parentSessionID) =>
+      this.findRetainedTask(sessionID, parentSessionID),
+    )
     bindNativeCommandJobs(this.context, manager)
     const retained = takeBackgroundTasksAfterReload(this.context.location.directory)
     const retainedIDs = new Set(retained.map((task) => task.id))
@@ -278,19 +304,25 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
       this.idle.delete(task.sessionId)
       this.taskIDs.set(task.sessionId, task.id)
     }
-    await this.storage.set(
-      `${this.prefix}${task.id}`,
-      encodeBackgroundTask({
-        ...task,
-        deliveredNoticeID: this.delivered.get(task.id),
-        ...(task.pendingResume ? { status: "running" as const } : {}),
-        recoveryPrompt: task.pendingResume ? task.prompt : undefined,
-      }),
-    )
+    const key = this.prefix + task.id
+    const value = encodeBackgroundTask({
+      ...task,
+      deliveredNoticeID: this.delivered.get(task.id),
+      ...(task.pendingResume ? { status: "running" as const } : {}),
+      recoveryPrompt: task.pendingResume ? task.prompt : undefined,
+    })
+    const domain = this.context.experimental.subagent
+    const run = this.storage.move && domain?.recoveryWork && archivable(task) ? task.nativeRun : undefined
+    await this.storage.set(key, value)
+    if (!run) return
+    const receipt = await domain?.get({ run })
+    if (receipt?.status === "completed" || receipt?.status === "error" || receipt?.status === "cancelled") {
+      await this.storage.move?.({ from: key, to: this.archivePrefix + task.id, expected: value })
+    }
   }
 
   async findFinished(taskID: string): Promise<BackgroundTask | undefined> {
-    const stored = await this.storage.get(`${this.prefix}${taskID}`)
+    const stored = (await this.storage.get(this.prefix + taskID)) ?? (await this.storage.get(this.archivePrefix + taskID))
     if (stored === undefined) return undefined
     const task = backgroundTaskRecord.parse(stored)
     return isFinished(task) ? task : undefined
@@ -348,7 +380,8 @@ export class V2BackgroundLifecycle implements NativeBackgroundLifecycle {
     sessionID: string,
     parentSessionID: string,
   ): Promise<BackgroundTask | undefined> {
-    const stored = await this.storage.get(`${prefix}${taskID}`)
+    const stored = (await this.storage.get(prefix + taskID)) ??
+      (await this.storage.get(prefix.replace("background-task/", "background-task-archive/") + taskID))
     if (stored === undefined) return undefined
     const task = backgroundTaskRecord.parse(stored)
     if (task.sessionId !== sessionID) return undefined

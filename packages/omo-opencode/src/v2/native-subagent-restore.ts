@@ -5,7 +5,7 @@ import { log } from "../shared/logger"
 import type { NativeSubagentDomain, NativeSubagentReceipt } from "./native-subagent-types"
 
 type Recovery = {
-  readonly domain: Pick<NativeSubagentDomain, "get" | "reconcile">
+  readonly domain: Pick<NativeSubagentDomain, "get" | "reconcile" | "recoveryWork" | "ready">
   readonly stopped: () => boolean
   readonly fail: (task: BackgroundTask, error: unknown) => Promise<NativeSubagentReceipt | undefined>
   readonly resume: (state: NativeRestoredTask) => Promise<void>
@@ -42,7 +42,7 @@ export async function restoreNativeSubagents(
     const recorded = receipts.get(admissionID)
     // A successful recovery catalog includes all unfinished admissions. An older host may also return terminal receipts.
     if (catalog && !recorded && task.nativeRun && task.status !== "running" && task.status !== "pending") {
-      deferred.push({ task, admissionID })
+      if (!recovery.domain.recoveryWork) deferred.push({ task, admissionID })
       continue
     }
     const receipt = recorded ?? await readAdmission({ task, admissionID }, recovery, "restore")
@@ -90,6 +90,17 @@ async function sweepSettled(
   recovery: Recovery,
 ): Promise<void> {
   try {
+    if (recovery.domain.recoveryWork) {
+      const { reports } = await recovery.domain.recoveryWork()
+      for (const run of reports) {
+        await setImmediate()
+        if (recovery.stopped()) return
+        await recovery.domain.ready({ run }).catch((error: unknown) => {
+          log("[v2] Failed to replay a native report", { severity: "error", generation: run.generation, error: String(error) })
+        })
+      }
+      return
+    }
     for (const state of states) {
       if (recovery.stopped()) return
       if (unowned.has(state.task)) await recovery.replay(state)

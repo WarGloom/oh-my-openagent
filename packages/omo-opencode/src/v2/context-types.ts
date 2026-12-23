@@ -596,6 +596,7 @@ export type V2StorageDomain = {
   readonly get: (key: string) => Promise<unknown>
   readonly set: (key: string, value: V2Json) => Promise<void>
   readonly remove: (key: string) => Promise<void>
+  readonly move?: (input: { readonly from: string; readonly to: string; readonly expected: V2Json }) => Promise<boolean>
   readonly scan: (options: { readonly prefix: string; readonly after?: string; readonly limit?: number }) => Promise<{
     readonly entries: ReadonlyArray<{ readonly key: string; readonly value: unknown }>
     readonly next?: string

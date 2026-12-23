@@ -35,7 +35,11 @@ test("a lead FYI stays pending until a message requires lead action", async () =
   }
 })
 
-test.each([false, true])("a native mailbox terminal admission preserves owner fencing and valid retries=%s", async (ownerReleased) => {
+test.each([
+  [false, false],
+  [true, false],
+  [true, true],
+] as const)("a native mailbox terminal admission preserves owner fencing and valid retries=%s (archived=%s)", async (ownerReleased, archived) => {
   const fake = createFakePluginContext({ sessionAgent: "lead-agent" })
   const baseGet = fake.context.session.get
   const admissions: string[] = []
@@ -74,11 +78,13 @@ test.each([false, true])("a native mailbox terminal admission preserves owner fe
     sessionId: "child",
     teamRunId: "team",
     nativeProvisioningAdmissionID: "provisioning",
-    status: "running",
+    status: archived ? "completed" : "running",
   })
+  let tracked = archived ? undefined : task
   const manager = unsafeTestValue<BackgroundManager>({
     nativeJobs: {},
-    findBySession: () => task,
+    findBySession: () => tracked,
+    adoptRetainedTask: (restored: BackgroundTask) => { tracked = restored },
     canResumeNativeTeamMailbox: () => canResume,
     tryResumeNativeTeamMailbox: async (input: { readonly nativeInvocation?: { readonly invocationID?: string } }) => {
       if (!ownerReleased) throw new Error("ownership conflict must stop before resume")
@@ -87,11 +93,13 @@ test.each([false, true])("a native mailbox terminal admission preserves owner fe
       return true
     },
   })
-  bindNativeTeamJobs(context, manager)
+  bindNativeTeamJobs(context, manager, async () => task)
 
   await expect(
     admitNativeTeamMessage(context, { sessionID: "child", id: "mail", text: "stored" }, { teamRunId: "team", memberName: "member" }),
   ).resolves.toBe(ownerReleased ? undefined : false)
+  expect(tracked).toBe(task)
+  unbindNativeTeamJobs(context)
   expect(admissions).toEqual(
     ownerReleased ? ["omo:task:mail", "omo:task:mail:retry:1", "omo:task:mail:retry:1"] : ["omo:task:mail"],
   )
@@ -236,7 +244,7 @@ test("an unread member prompt waits for the foreign host owner and for native st
 test.each([undefined, "parent-agent"])("team messages arrive once when the lead's recorded agent is %s", async (recordedAgent) => {
   // given
   const f = await fixture({ requireSystem: false })
-  const lead = { recorded: recordedAgent, default: "parent-agent" }
+  const lead: { recorded: string | undefined; default: string } = { recorded: recordedAgent, default: "parent-agent" }
   const toLead: V2SyntheticInput[] = []
   const get = f.context.session.get
   const context = {

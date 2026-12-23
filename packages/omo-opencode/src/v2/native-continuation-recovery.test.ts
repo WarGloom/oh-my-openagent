@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import { isDeepStrictEqual } from "node:util"
+import type { V2StorageDomain } from "./context-types"
 import { BackgroundManager } from "../features/background-agent/manager"
 import {
   archiveBackgroundTask,
@@ -13,6 +15,62 @@ import { releaseAllPromptAsyncReservationsForTesting } from "../shared/prompt-as
 afterEach(cleanupNativeFixtures)
 
 describe("native task entrypoint retained continuation", () => {
+  it("does not read archived records at startup and continues an old task_id on demand", async () => {
+    const f = await completedFixture()
+    await f.manager.shutdown()
+    clearBackgroundTaskRegistryForTesting()
+    const directory = encodeURIComponent(f.context.location.directory)
+    const prefix = `background-task/${directory}/`
+    f.fake.sessionHistory(f.sessionID).push({
+      type: "user", id: "msg_original", text: f.retained.prompt, metadata: { omoTaskID: f.task.id }, time: { created: 1 },
+    })
+    const records = new Map<string, Parameters<V2StorageDomain["set"]>[1]>(
+      [f.retained, ...Array.from({ length: 20 }, (_, i) => ({ ...f.retained, id: `finished-${i}` }))].map((task) => [
+        prefix + task.id,
+        encodeBackgroundTask({ ...task, completedAt: new Date(0) }),
+      ]),
+    )
+    let scanned = 0
+    const storage: V2StorageDomain = {
+      get: async (key) => records.get(key),
+      set: async (key, value) => { records.set(key, value) },
+      remove: async (key) => { records.delete(key) },
+      scan: async ({ prefix }) => {
+        const entries = [...records].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }))
+        scanned += entries.length
+        return { entries }
+      },
+      move: async ({ from, to, expected }) => {
+        const value = records.get(from)
+        if (value === undefined || !isDeepStrictEqual(value, expected)) return false
+        records.set(to, value)
+        records.delete(from)
+        return true
+      },
+    }
+    const domain = { ...f.context.experimental.subagent, ...f.domain, recoveryWork: async () => ({ active: [], reports: [] }) }
+    const context = { ...f.context, experimental: { ...f.context.experimental, subagent: domain } }
+    const before = f.session.mock.calls.length
+    await new V2BackgroundLifecycle(context, storage).load()
+    const lifecycle = new V2BackgroundLifecycle(context, storage)
+    scanned = 0
+    await lifecycle.load()
+    expect(scanned).toBe(0)
+    expect(f.session.mock.calls.length).toBe(before)
+    expect(await lifecycle.findFinished(f.task.id)).toMatchObject({ id: f.task.id, status: "completed" })
+
+    const jobs = f.createJobs((sessionID, parentID) => lifecycle.findRetainedTask(sessionID, parentID))
+    const manager = new BackgroundManager({ pluginContext: f.input, nativeJobs: jobs, nativeLifecycle: lifecycle })
+    cleanups.push(() => manager.shutdown())
+    lifecycle.connect(manager)
+    await lifecycle.start()
+    const started = f.nextStart()
+    await f.execute(manager)
+    await started
+    const continued = manager.waitForNativeTask(f.task.id, new AbortController().signal)
+    f.finish([...f.rows.values()].at(-1)?.admissionID ?? "")
+    expect(await continued).toMatchObject({ id: f.task.id, sessionId: f.sessionID, status: "completed" })
+  })
   it("recovers a cold child from the authenticated former location", async () => {
     const f = await completedFixture()
     const storage = f.context.storage
@@ -23,7 +81,7 @@ describe("native task entrypoint retained continuation", () => {
     const record = await storage.get(currentKey)
     if (!record) throw new Error("native fixture task record missing")
     await storage.remove(currentKey)
-    await storage.set(oldKey, record)
+    await storage.set(oldKey, encodeBackgroundTask(backgroundTaskRecord.parse(record)))
     f.fake
       .sessionHistory(f.sessionID)
       .push({

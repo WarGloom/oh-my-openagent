@@ -33,7 +33,10 @@ afterEach(async () => {
 async function fixture() {
   const start = V2BackgroundLifecycle.prototype.start
   let recovery: Promise<void> | undefined
-  const starting = spyOn(V2BackgroundLifecycle.prototype, "start").mockImplementation(function (signal) {
+  const starting = spyOn(V2BackgroundLifecycle.prototype, "start").mockImplementation(function (
+    this: V2BackgroundLifecycle,
+    signal,
+  ) {
     recovery = start.call(this, signal)
     return recovery
   })
@@ -212,6 +215,46 @@ async function restartFinishedNativeTask(age: number, hostStatus: "completed" | 
 }
 
 describe("V2 restart with finished native tasks", () => {
+  it("lets scheduled work run between retained session reads", async () => {
+    const f = await completedFixture()
+    const storage = f.context.storage
+    if (!storage) throw new Error("fake storage missing")
+    const firstRead = Promise.withResolvers<void>()
+    let reads = 0
+    let readsAtNextTurn: number | undefined
+    const lifecycle = new V2BackgroundLifecycle(
+      {
+        ...f.context,
+        session: {
+          ...f.context.session,
+          get: async (input) => {
+            if (++reads === 1) {
+              setImmediate(() => {
+                readsAtNextTurn = reads
+                firstRead.resolve()
+              })
+            }
+            return f.context.session.get(input)
+          },
+        },
+      },
+      {
+        ...storage,
+        scan: async () => ({
+          entries: [f.retained, { ...f.retained, id: "another-retained-task" }].map((task) => ({
+            key: task.id,
+            value: encodeBackgroundTask(task),
+          })),
+        }),
+      },
+    )
+
+    await lifecycle.load()
+    await firstRead.promise
+    expect(reads).toBe(2)
+    expect(readsAtNextTurn).toBe(1)
+  })
+
   it("#given a task past the cleanup age #when the server restarts #then its report is replayed and it stays reachable without being tracked", async () => {
     // given / when
     const f = await restartFinishedNativeTask(TERMINAL_TASK_TTL_MS + 60_000)
