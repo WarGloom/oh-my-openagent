@@ -247,10 +247,10 @@ describe("exact current-session Jobs derivation", () => {
     rmSync(testRoot, { recursive: true, force: true })
   })
 
-  it("#given exact mirrors for sessions A and B #when deriving A, B, no session, then A #then each route sees only its exact board", () => {
+  it("#given exact mirrors for sessions A and B #when deriving A, B, no session, then A #then each route sees only its exact board", async () => {
     // given
-    writeSessionJobsMirror(projectDir, SESSION_A, sessionAJobs, NOW)
-    writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW)
+    await writeSessionJobsMirror(projectDir, SESSION_A, sessionAJobs, NOW)
+    await writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW)
 
     // when
     const states = [SESSION_A, SESSION_B, null, SESSION_A].map((sessionId) =>
@@ -266,10 +266,10 @@ describe("exact current-session Jobs derivation", () => {
     ])
   })
 
-  it("#given session-specific monitor labels #when selecting current sessions #then labels cannot cross routes", () => {
+  it("#given session-specific monitor labels #when selecting current sessions #then labels cannot cross routes", async () => {
     // given
-    writeSessionJobsMirror(projectDir, SESSION_A, [], NOW, ["build"])
-    writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW, ["b1", "b2"])
+    await writeSessionJobsMirror(projectDir, SESSION_A, [], NOW, ["build"])
+    await writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW, ["b1", "b2"])
 
     // when
     const activities = [SESSION_A, SESSION_B, null].map((sessionId) =>
@@ -284,7 +284,7 @@ describe("exact current-session Jobs derivation", () => {
     ])
   })
 
-  const invalidSessionCases: readonly (readonly [string, () => void])[] = [
+  const invalidSessionCases: readonly (readonly [string, () => void | Promise<void>])[] = [
     ["missing", () => undefined],
     ["malformed", () => overwriteSessionFile(SESSION_A, "{")],
     ["stale", () => writeSessionJobsMirror(projectDir, SESSION_A, sessionAJobs, NOW - STALE_MS - 1)],
@@ -302,10 +302,10 @@ describe("exact current-session Jobs derivation", () => {
     ],
   ]
   for (const [condition, prepareA] of invalidSessionCases) {
-    it(`#given a ${condition} session A mirror and fresh session B #when deriving both #then A is none and B stays isolated`, () => {
+    it(`#given a ${condition} session A mirror and fresh session B #when deriving both #then A is none and B stays isolated`, async () => {
       // given
-      writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW)
-      prepareA()
+      await writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW)
+      await prepareA()
 
       // when
       const sessionA = deriveCurrentSessionJobs(projectDir, SESSION_A, NOW)
@@ -317,7 +317,7 @@ describe("exact current-session Jobs derivation", () => {
     })
   }
 
-  it("#given an oversized exact-session board #when deriving it #then status and title ordering apply before the cap", () => {
+  it("#given an oversized exact-session board #when deriving it #then status and title ordering apply before the cap", async () => {
     // given
     const statusPriority = [
       "running",
@@ -335,7 +335,7 @@ describe("exact current-session Jobs derivation", () => {
           ["b", "a"].map((prefix) => ({ title: `${prefix}-${status}`, status, toolCalls: null, lastTool: null })),
         ),
     ] as const satisfies readonly JobRow[]
-    writeSessionJobsMirror(projectDir, SESSION_A, jobs, NOW)
+    await writeSessionJobsMirror(projectDir, SESSION_A, jobs, NOW)
 
     // when
     const state = deriveCurrentSessionJobs(projectDir, SESSION_A, NOW)
@@ -350,15 +350,15 @@ describe("exact current-session Jobs derivation", () => {
     }
   })
 
-  it("#given session A state and key #when unrelated session B becomes empty #then A state and key do not change", () => {
+  it("#given session A state and key #when unrelated session B becomes empty #then A state and key do not change", async () => {
     // given
-    writeSessionJobsMirror(projectDir, SESSION_A, sessionAJobs, NOW)
+    await writeSessionJobsMirror(projectDir, SESSION_A, sessionAJobs, NOW)
     const before = deriveCurrentSessionJobs(projectDir, SESSION_A, NOW)
     const beforeKey = jobsViewKey(before)
 
     // when
-    writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW)
-    writeSessionJobsMirror(projectDir, SESSION_B, [], NOW)
+    await writeSessionJobsMirror(projectDir, SESSION_B, sessionBJobs, NOW)
+    await writeSessionJobsMirror(projectDir, SESSION_B, [], NOW)
     const after = deriveCurrentSessionJobs(projectDir, SESSION_A, NOW)
 
     // then

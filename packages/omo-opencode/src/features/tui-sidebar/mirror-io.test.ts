@@ -180,27 +180,30 @@ describe("tui-sidebar mirror IPC", () => {
     expect(snapshot).toEqual(expected)
   })
 
-  it("#given a valid snapshot #when writing then reading #then it round-trips through the per-project file", () => {
+  it("#given a valid snapshot #when writing then reading #then it round-trips through the per-project file", async () => {
     // given
     const projectDir = makeTempDir("round-trip")
     const expected = snapshotFor(projectDir, Date.now())
 
     // when
-    writeMirror(projectDir, expected)
+    const write = writeMirror(projectDir, expected)
+    const snapshotBeforeYield = readMirror(projectDir)
+    await write
     const snapshot = readMirror(projectDir)
 
     // then
+    expect(snapshotBeforeYield).toBeNull()
     expect(snapshot).toEqual(expected)
     expect(existsSync(mirrorFilePath(projectDir))).toBe(true)
   })
 
-  it("#given a valid snapshot #when writing #then the mirror file is private to the user", () => {
+  it("#given a valid snapshot #when writing #then the mirror file is private to the user", async () => {
     // given
     const projectDir = makeTempDir("private-mode")
     const expected = snapshotFor(projectDir, Date.now())
 
     // when
-    writeMirror(projectDir, expected)
+    await writeMirror(projectDir, expected)
 
     // then
     expect(readMirror(projectDir)).toEqual(expected)
@@ -210,7 +213,7 @@ describe("tui-sidebar mirror IPC", () => {
     expect(statSync(mirrorFilePath(projectDir)).mode & 0o777).toBe(0o600)
   })
 
-  it("#given mirror storage parent is a file #when writing #then it reports the filesystem failure", () => {
+  it("#given mirror storage parent is a file #when writing #then it reports the filesystem failure", async () => {
     // given
     const blockedDataHome = join(makeTempDir("blocked-parent"), "data-home-file")
     writeFileSync(blockedDataHome, "not a directory", "utf-8")
@@ -218,6 +221,6 @@ describe("tui-sidebar mirror IPC", () => {
     const projectDir = makeTempDir("write-failure")
     const snapshot = snapshotFor(projectDir, Date.now())
 
-    expect(() => writeMirror(projectDir, snapshot)).toThrow()
+    await expect(writeMirror(projectDir, snapshot)).rejects.toThrow()
   })
 })

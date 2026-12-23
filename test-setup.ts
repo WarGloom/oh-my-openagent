@@ -17,6 +17,7 @@ import { clearPluginComponentsCache } from "./packages/claude-code-compat-core/s
 import { _resetMemCacheForTesting as resetConnectedProvidersCache } from "./packages/omo-opencode/src/shared/connected-providers-cache"
 import { getOmoOpenCodeCacheDir } from "./packages/omo-opencode/src/shared/data-path"
 import { _resetForTesting as resetLoggerForTesting } from "./packages/omo-opencode/src/shared/logger"
+import { settleBackgroundFileWrites } from "./packages/omo-opencode/src/shared/background-file-writes"
 import { clearBackgroundOutputConsumptionState } from "./packages/omo-opencode/src/shared/background-output-consumption"
 import { releaseAllPromptAsyncReservationsForTesting } from "./packages/omo-opencode/src/shared/prompt-async-gate"
 import { SessionCategoryRegistry } from "./packages/omo-opencode/src/shared/session-category-registry"
@@ -102,8 +103,9 @@ function cleanupRulesInjectorStorage(): void {
   rmSync(RULES_INJECTOR_STORAGE, { recursive: true, force: true })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   resetTestDeadline()
+  await settleBackgroundFileWrites()
   environmentSnapshot = { ...process.env }
   workingDirectorySnapshot = process.cwd()
   process.env.OMO_DISABLE_POSTHOG = "true"

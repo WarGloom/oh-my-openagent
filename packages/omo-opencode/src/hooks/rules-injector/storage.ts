@@ -1,5 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
+import {
+  readFileAfterBackgroundWrites,
+  removeFileInBackground,
+  writeFileInBackground,
+} from "../../shared/background-file-writes"
 import { RULES_INJECTOR_STORAGE } from "./constants"
 import type { InjectedRulesData } from "./types"
 
@@ -11,11 +15,9 @@ export function loadInjectedRules(sessionID: string): {
   contentHashes: Set<string>
   realPaths: Set<string>
 } {
-  const filePath = getStoragePath(sessionID)
-  if (!existsSync(filePath)) return { contentHashes: new Set(), realPaths: new Set() }
-
   try {
-    const content = readFileSync(filePath, "utf-8")
+    const content = readFileAfterBackgroundWrites(getStoragePath(sessionID))
+    if (content === null) return { contentHashes: new Set(), realPaths: new Set() }
     const data: InjectedRulesData = JSON.parse(content)
     return {
       contentHashes: new Set(data.injectedHashes),
@@ -40,21 +42,9 @@ export function saveInjectedRules(
     updatedAt: Date.now(),
   }
 
-  mkdirSync(RULES_INJECTOR_STORAGE, { recursive: true })
-  try {
-    writeFileSync(getStoragePath(sessionID), JSON.stringify(storageData, null, 2))
-  } catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") {
-      throw error
-    }
-    mkdirSync(RULES_INJECTOR_STORAGE, { recursive: true })
-    writeFileSync(getStoragePath(sessionID), JSON.stringify(storageData, null, 2))
-  }
+  writeFileInBackground(getStoragePath(sessionID), JSON.stringify(storageData, null, 2))
 }
 
 export function clearInjectedRules(sessionID: string): void {
-  const filePath = getStoragePath(sessionID)
-  if (existsSync(filePath)) {
-    unlinkSync(filePath)
-  }
+  removeFileInBackground(getStoragePath(sessionID))
 }

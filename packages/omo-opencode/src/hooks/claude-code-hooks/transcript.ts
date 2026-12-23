@@ -1,8 +1,9 @@
 import { join } from "path"
-import { mkdirSync, appendFileSync, existsSync, writeFileSync, unlinkSync } from "fs"
+import { writeFileSync, unlinkSync } from "fs"
 import { tmpdir } from "os"
 import { randomUUID } from "crypto"
 import type { TranscriptEntry } from "./types"
+import { appendFileInBackground } from "../../shared/background-file-writes"
 import { transformToolName } from "../../shared/tool-name"
 import { getClaudeConfigDir, log } from "../../shared"
 
@@ -12,17 +13,8 @@ export function getTranscriptPath(sessionId: string): string {
   return join(TRANSCRIPT_DIR, `${sessionId}.jsonl`)
 }
 
-function ensureTranscriptDir(): void {
-  if (!existsSync(TRANSCRIPT_DIR)) {
-    mkdirSync(TRANSCRIPT_DIR, { recursive: true })
-  }
-}
-
 export function appendTranscriptEntry(sessionId: string, entry: TranscriptEntry): void {
-  ensureTranscriptDir()
-  const path = getTranscriptPath(sessionId)
-  const line = JSON.stringify(entry) + "\n"
-  appendFileSync(path, line)
+  appendFileInBackground(getTranscriptPath(sessionId), JSON.stringify(entry) + "\n")
 }
 
 interface OpenCodeMessagePart {

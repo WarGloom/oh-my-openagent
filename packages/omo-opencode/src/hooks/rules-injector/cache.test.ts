@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 import { createSessionCacheStore } from "./cache"
 import { RULES_INJECTOR_STORAGE } from "./constants"
 import { clearInjectedRules, saveInjectedRules } from "./storage"
@@ -42,7 +43,7 @@ describe("createSessionCacheStore", () => {
     expect([...secondCache.realPaths]).toEqual([])
   })
 
-  it("clears only the targeted session cache and persisted state", () => {
+  it("clears only the targeted session cache and persisted state", async () => {
     // given
     const deletedSessionID = createSessionID("deleted-session")
     const retainedSessionID = createSessionID("retained-session")
@@ -63,6 +64,7 @@ describe("createSessionCacheStore", () => {
     // when
     store.clearSessionCache(deletedSessionID)
     const reloadedRetainedCache = store.getSessionCache(retainedSessionID)
+    await settleBackgroundFileWrites()
 
     // then
     expect(existsSync(getStoragePath(deletedSessionID))).toBe(false)

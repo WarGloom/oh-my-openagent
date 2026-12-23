@@ -65,6 +65,7 @@ export function createAgentUsageReminderHook(_ctx: PluginInput) {
 
   function markAgentUsed(sessionID: string): void {
     const state = getOrCreateState(sessionID)
+    if (state.agentUsed) return
     state.agentUsed = true
     state.bashCallCount = 0
     state.updatedAt = Date.now()
@@ -93,17 +94,17 @@ export function createAgentUsageReminderHook(_ctx: PluginInput) {
 
     if (BASH_TOOLS.has(toolLower)) {
       const state = getOrCreateState(sessionID)
-      if (state.agentUsed) return
+      const bashCallCount = state.bashCallCount ?? 0
+      // The count only decides when the one bash reminder fires, so it stops there.
+      if (state.agentUsed || bashCallCount >= BASH_CALL_THRESHOLD) return
 
-      state.bashCallCount = (state.bashCallCount ?? 0) + 1
+      state.bashCallCount = bashCallCount + 1
       state.updatedAt = Date.now()
-      saveAgentUsageState(state)
-
       if (state.bashCallCount === BASH_CALL_THRESHOLD) {
         output.output += BASH_REMINDER_MESSAGE
         state.reminderCount++
-        saveAgentUsageState(state)
       }
+      saveAgentUsageState(state)
       return
     }
 

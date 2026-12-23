@@ -45,6 +45,7 @@ type LockOptions = {
 }
 
 type AtomicWriteDeps = {
+  mode?: number
   open?: typeof open
   rename?: typeof rename
   rm?: typeof rm
@@ -132,7 +133,7 @@ export async function atomicWrite(
   const removeFile = deps.rm ?? rm
 
   try {
-    const fileHandle = await openFile(tmpPath, "wx")
+    const fileHandle = await openFile(tmpPath, "wx", deps.mode)
     try {
       await fileHandle.writeFile(content)
       await tolerantFsync(fileHandle, `atomicWrite:${filePath}`)

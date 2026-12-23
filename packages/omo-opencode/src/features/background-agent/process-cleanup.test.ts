@@ -17,6 +17,11 @@ import {
   __isShutdownInProgressForTesting,
   __setShutdownInProgressForTesting,
 } from "./process-cleanup"
+import { writeFileInBackground } from "../../shared/background-file-writes"
+import { stallWritesTo } from "../../testing/stalled-file.test-support"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { flushMicrotasks, getRegisteredProcessCleanupSignalListener } from "./process-cleanup.test-helpers"
 
 type CleanupManager = {
@@ -121,6 +126,35 @@ describe("#given process cleanup registration", () => {
       }
     })
   })
+
+  test.skipIf(process.platform === "win32")(
+    "#given a stalled background write #when SIGTERM ends the process #then the exit waits for the write",
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "omo-process-cleanup-"))
+      const filePath = join(directory, "state.json")
+      const stalled = stallWritesTo(filePath)
+      const manager = { shutdown: () => {} }
+      registeredManagers.push(manager)
+      registerManagerForCleanup(manager)
+      __enableScheduledForcedExitForTesting()
+      const exited = Promise.withResolvers<void>()
+      const exitSpy = spyOn(process, "exit").mockImplementation((() => exited.resolve()) as never)
+
+      try {
+        writeFileInBackground(filePath, "latest")
+        getRegisteredProcessCleanupSignalListener("SIGTERM")()
+        await flushMicrotasks()
+        const exitsWhileStalled = exitSpy.mock.calls.length
+        const written = await stalled.release(() => exited.promise)
+
+        expect(exitsWhileStalled).toBe(0)
+        expect(written).toBe("latest")
+      } finally {
+        exitSpy.mockRestore()
+        rmSync(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   describe("#given multiple cleanup managers", () => {
     test("#when the exit listener runs #then every registered manager shuts down", () => {

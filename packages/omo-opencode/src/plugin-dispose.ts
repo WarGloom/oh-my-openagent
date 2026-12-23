@@ -1,4 +1,5 @@
 import { log } from "./shared"
+import { settleBackgroundFileWrites } from "./shared/background-file-writes"
 
 export type PluginDispose = () => Promise<void>
 
@@ -44,6 +45,7 @@ export function createPluginDispose(args: {
       } catch (error) {
         log("[plugin-dispose] disposeHooks() error:", error)
       }
+      await settleBackgroundFileWrites()
     })()
 
     await disposePromise

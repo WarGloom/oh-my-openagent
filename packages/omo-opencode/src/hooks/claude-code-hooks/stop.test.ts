@@ -2,6 +2,9 @@ import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from "bun:te
 import type { ClaudeHooksConfig } from "./types"
 import type { StopContext } from "./stop"
 import * as dispatchHookModule from "./dispatch-hook"
+import { randomUUID } from "node:crypto"
+import { readFileSync, rmSync } from "node:fs"
+import { appendTranscriptEntry, getTranscriptPath } from "./transcript"
 import * as logger from "../../shared/logger"
 import { executeStopHooks } from "./stop"
 
@@ -60,6 +63,29 @@ describe("executeStopHooks", () => {
     const result = await executeStopHooks(ctx, config)
 
     expect(result.block).toBe(false)
+  })
+
+  it("#given transcript entries still queued #when stop hooks called #then the hook finds them in the file", async () => {
+    const sessionId = `stop-transcript-${randomUUID()}`
+    const transcriptPath = getTranscriptPath(sessionId)
+    const config = createConfig([{ matcher: "*", hooks: [{ type: "command", command: "read-transcript" }] }])
+    let transcript = ""
+    mockDispatchHook.mockImplementationOnce(async () => {
+      transcript = readFileSync(transcriptPath, "utf-8")
+      return { exitCode: 0, stdout: "", stderr: "" }
+    })
+    appendTranscriptEntry(sessionId, { type: "user", timestamp: "t1", content: "first" })
+    appendTranscriptEntry(sessionId, { type: "user", timestamp: "t2", content: "second" })
+
+    await executeStopHooks(createStopContext({ sessionId, transcriptPath }), config)
+    rmSync(transcriptPath, { force: true })
+
+    expect(
+      transcript
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line).content),
+    ).toEqual(["first", "second"])
   })
 
   it("#given hook with exit code 2 #when stop hooks called #then blocks", async () => {

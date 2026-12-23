@@ -1,5 +1,6 @@
 import type { PostToolUseInput, PostToolUseOutput, ClaudeHooksConfig } from "./types"
 import { findMatchingHooks, objectToSnakeCase, transformToolName, log } from "../../shared"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 import { dispatchHook, getHookIdentifier } from "./dispatch-hook"
 import { buildTranscriptFromSession, deleteTempTranscript } from "./transcript"
 import { isHookCommandDisabled, type PluginExtendedConfig } from "./config-loader"
@@ -70,6 +71,10 @@ export async function executePostToolUseHooks(
         ctx.toolName,
         ctx.toolInput,
       )
+    }
+
+    if (!tempTranscriptPath && ctx.transcriptPath) {
+      await settleBackgroundFileWrites({ filePath: ctx.transcriptPath })
     }
 
     const stdinData: PostToolUseInput = {

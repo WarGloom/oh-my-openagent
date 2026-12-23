@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import * as os from "node:os"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 import { RULES_INJECTOR_STORAGE } from "./constants"
 import { clearParsedRuleCache, createRuleInjectionProcessor, getParsedRuleCacheStats } from "./injector"
 
@@ -274,6 +275,7 @@ describe("createRuleInjectionProcessor", () => {
 
     // when
     await processor.processFilePathForInjection(targetFile, sessionID, createOutput())
+    await settleBackgroundFileWrites()
 
     // then
     expect(fs.existsSync(injectedPath)).toBe(false)
@@ -290,6 +292,7 @@ describe("createRuleInjectionProcessor", () => {
 
     // when
     await processor.processFilePathForInjection(targetFile, sessionID, createOutput())
+    await settleBackgroundFileWrites()
 
     // then
     expect(fs.existsSync(injectedPath)).toBe(true)

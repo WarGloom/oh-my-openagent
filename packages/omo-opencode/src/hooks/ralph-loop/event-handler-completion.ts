@@ -1,4 +1,5 @@
 import type { PluginInput } from "@opencode-ai/plugin"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 import { log } from "../../shared/logger"
 import { HOOK_NAME } from "./constants"
 import { handleDetectedCompletion } from "./completion-handler"
@@ -15,6 +16,7 @@ async function completionDetectedForState(
 ): Promise<"transcript_file" | "session_messages_api" | null> {
   const completionSessionID = verificationSessionID ?? sessionID
   const transcriptPath = completionSessionID ? options.getTranscriptPath(completionSessionID) : undefined
+  if (transcriptPath) await settleBackgroundFileWrites({ filePath: transcriptPath })
   const completionViaTranscript = completionSessionID
     ? detectCompletionInTranscript(transcriptPath, state.completion_promise, state.started_at)
     : false

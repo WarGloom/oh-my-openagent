@@ -227,7 +227,7 @@ describe("TUI sidebar polling", () => {
       { width: 80, height: 30 },
     )
     try {
-      writeSessionJobsMirror(tempDir, "ses-jobs", [
+      await writeSessionJobsMirror(tempDir, "ses-jobs", [
         { title: "runtime-job", status: "running", toolCalls: 0, lastTool: null },
       ])
       if (!activeTick) throw new Error("sidebar poll was not scheduled")
@@ -236,7 +236,7 @@ describe("TUI sidebar polling", () => {
       await mountedSidebar.renderOnce()
       expect(mountedSidebar.captureCharFrame()).toContain("runtime-job")
 
-      writeSessionJobsMirror(tempDir, "ses-jobs", [])
+      await writeSessionJobsMirror(tempDir, "ses-jobs", [])
       const idleTick = scheduledTicks.at(-1)
       if (!idleTick) throw new Error("next sidebar poll was not scheduled")
       await idleTick()
@@ -343,7 +343,7 @@ describe("TUI sidebar polling", () => {
 
   it("#given stable ULW and Team mirror state #when deriving the sidebar view #then their rendered output is characterized", async () => {
     // given
-    writeMirror(tempDir, snapshotWithActivity(tempDir))
+    await writeMirror(tempDir, snapshotWithActivity(tempDir))
 
     // when
     const view = await readView(tempDir, "ses-team", new TeamSessionCache())
@@ -357,8 +357,8 @@ describe("TUI sidebar polling", () => {
 
   it("#given a monitor-only session mirror #when switching current routes #then only that session's sidebar shows monitors", async () => {
     // given
-    writeMirror(tempDir, snapshotWithActivity(tempDir, false))
-    writeSessionJobsMirror(tempDir, "ses-monitor", [], Date.now(), ["build-watch"])
+    await writeMirror(tempDir, snapshotWithActivity(tempDir, false))
+    await writeSessionJobsMirror(tempDir, "ses-monitor", [], Date.now(), ["build-watch"])
     const teamCache = new TeamSessionCache()
 
     // when

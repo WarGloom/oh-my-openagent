@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 import { RULES_INJECTOR_STORAGE } from "./constants"
 import { clearInjectedRules, loadInjectedRules, saveInjectedRules } from "./storage"
 
@@ -24,7 +25,7 @@ afterEach(() => {
 })
 
 describe("storage", () => {
-  it("reads back only the requested session data from session-scoped files", () => {
+  it("reads back only the requested session data from session-scoped files", async () => {
     // given
     const firstSessionID = createSessionID("storage-first")
     const secondSessionID = createSessionID("storage-second")
@@ -37,6 +38,8 @@ describe("storage", () => {
       contentHashes: new Set(["hash:second"]),
       realPaths: new Set(["/tmp/second-rule.md"]),
     })
+
+    await settleBackgroundFileWrites()
 
     // when
     const firstLoaded = loadInjectedRules(firstSessionID)

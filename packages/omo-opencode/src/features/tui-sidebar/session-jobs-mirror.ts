@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { lstatSync, readFileSync, realpathSync } from "node:fs"
+import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 import { z } from "zod"
 
-import { writeFileAtomically } from "../../shared/write-file-atomically"
+import { atomicWrite } from "@oh-my-opencode/team-core/team-state-store/locks"
 import { STALE_MS } from "./constants"
 import { canonicalProjectDir, mirrorStorageDir } from "./mirror-path"
 import type { JobRow } from "./state-types"
@@ -68,13 +69,13 @@ function hasDirectParent(filePath: string): boolean {
   return realpathSync.native(parentPath) === resolve(parentPath)
 }
 
-export function writeSessionJobsMirror(
+export async function writeSessionJobsMirror(
   projectDir: string,
   parentSessionId: string,
   jobs: readonly JobRow[],
   now: number = Date.now(),
   activeMonitorLabels: readonly string[] = [],
-): void {
+): Promise<void> {
   const canonicalDir = canonicalProjectDir(projectDir)
   const filePath = sessionJobsMirrorFilePath(canonicalDir, parentSessionId)
   const parentPath = dirname(filePath)
@@ -88,15 +89,15 @@ export function writeSessionJobsMirror(
     activeMonitorLabels,
   })
 
-  mkdirSync(jobsPath, { recursive: true })
+  await mkdir(jobsPath, { recursive: true })
   if (!hasDirectParent(parentPath)) {
     throw new SessionJobsMirrorPathError(jobsPath)
   }
-  mkdirSync(parentPath, { recursive: true })
+  await mkdir(parentPath, { recursive: true })
   if (!hasDirectParent(filePath)) {
     throw new SessionJobsMirrorPathError(parentPath)
   }
-  writeFileAtomically(filePath, JSON.stringify(payload), { mode: 0o600 })
+  await atomicWrite(filePath, JSON.stringify(payload), { mode: 0o600 })
 }
 
 export function readSessionJobsMirror(

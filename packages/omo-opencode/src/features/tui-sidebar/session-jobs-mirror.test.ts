@@ -88,13 +88,13 @@ describe("session Jobs mirror IPC", () => {
     }
   })
 
-  it("#given two parent sessions in one project #when each writes Jobs #then each exact file round-trips independently", () => {
+  it("#given two parent sessions in one project #when each writes Jobs #then each exact file round-trips independently", async () => {
     // given
     const projectDir = makeTempDir("same-project")
 
     // when
-    writeSessionJobsMirror(projectDir, "session-a", jobs, NOW)
-    writeSessionJobsMirror(projectDir, "session-b", [], NOW)
+    await writeSessionJobsMirror(projectDir, "session-a", jobs, NOW)
+    await writeSessionJobsMirror(projectDir, "session-b", [], NOW)
 
     // then
     expect(expectedFilePath(projectDir, "session-a")).not.toBe(expectedFilePath(projectDir, "session-b"))
@@ -102,14 +102,14 @@ describe("session Jobs mirror IPC", () => {
     expect(readSessionJobsMirror(projectDir, "session-b", NOW)).toEqual([])
   })
 
-  it("#given two projects with the same parent session #when each writes Jobs #then project hashes isolate their files", () => {
+  it("#given two projects with the same parent session #when each writes Jobs #then project hashes isolate their files", async () => {
     // given
     const projectA = makeTempDir("project-a")
     const projectB = makeTempDir("project-b")
 
     // when
-    writeSessionJobsMirror(projectA, "shared-session", jobs, NOW)
-    writeSessionJobsMirror(projectB, "shared-session", [], NOW)
+    await writeSessionJobsMirror(projectA, "shared-session", jobs, NOW)
+    await writeSessionJobsMirror(projectB, "shared-session", [], NOW)
 
     // then
     expect(expectedFilePath(projectA, "shared-session")).not.toBe(expectedFilePath(projectB, "shared-session"))
@@ -117,7 +117,7 @@ describe("session Jobs mirror IPC", () => {
     expect(readSessionJobsMirror(projectB, "shared-session", NOW)).toEqual([])
   })
 
-  it("#given raw path characters in project and session identity #when writing #then only fixed hashes become path segments", () => {
+  it("#given raw path characters in project and session identity #when writing #then only fixed hashes become path segments", async () => {
     // given
     const projectDir = join(makeTempDir("raw-project-parent"), "project .. [raw] ü")
     const parentSessionId = "../../parent/session\\..\u0000?"
@@ -125,7 +125,7 @@ describe("session Jobs mirror IPC", () => {
     const filePath = expectedFilePath(projectDir, parentSessionId)
 
     // when
-    writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
+    await writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
 
     // then
     expect(filePath).toBe(
@@ -141,13 +141,13 @@ describe("session Jobs mirror IPC", () => {
     expect(JSON.parse(readFileSync(filePath, "utf-8"))).toEqual(validPayload(projectDir, parentSessionId))
   })
 
-  it("#given a Jobs write #when inspecting its file #then the versioned schema has only identity timestamp and display rows", () => {
+  it("#given a Jobs write #when inspecting its file #then the versioned schema has only identity timestamp and display rows", async () => {
     // given
     const projectDir = makeTempDir("schema")
     const parentSessionId = "session-schema"
 
     // when
-    writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
+    await writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
 
     // then
     expect(JSON.parse(readFileSync(expectedFilePath(projectDir, parentSessionId), "utf-8"))).toEqual({
@@ -169,13 +169,13 @@ describe("session Jobs mirror IPC", () => {
     })
   })
 
-  it("#given monitor-only activity #when writing a session mirror #then only a versioned count and Jobs rows are serialized", () => {
+  it("#given monitor-only activity #when writing a session mirror #then only a versioned count and Jobs rows are serialized", async () => {
     // given
     const projectDir = makeTempDir("monitor-only")
     const sessionId = "session-monitor-only"
 
     // when
-    writeSessionJobsMirror(projectDir, sessionId, [], NOW, ["build", "tests"])
+    await writeSessionJobsMirror(projectDir, sessionId, [], NOW, ["build", "tests"])
     const serialized = JSON.parse(readFileSync(expectedFilePath(projectDir, sessionId), "utf-8"))
 
     // then
@@ -206,13 +206,13 @@ describe("session Jobs mirror IPC", () => {
     expect(readSessionJobsMirrorSnapshot(projectDir, sessionId, NOW)).toBeNull()
   })
 
-  it("#given a Jobs write #when inspecting permissions #then the mirror file is mode 0600", () => {
+  it("#given a Jobs write #when inspecting permissions #then the mirror file is mode 0600", async () => {
     // given
     const projectDir = makeTempDir("permissions")
     const parentSessionId = "session-private"
 
     // when
-    writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
+    await writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
 
     // then
     if (process.platform === "win32") {
@@ -296,10 +296,10 @@ describe("session Jobs mirror IPC", () => {
     expect(result).toBeNull()
   })
 
-  it("#given a valid requested file and malformed sibling file #when reading each #then sibling content cannot interfere", () => {
+  it("#given a valid requested file and malformed sibling file #when reading each #then sibling content cannot interfere", async () => {
     // given
     const projectDir = makeTempDir("non-interference")
-    writeSessionJobsMirror(projectDir, "requested-session", jobs, NOW)
+    await writeSessionJobsMirror(projectDir, "requested-session", jobs, NOW)
     writeRaw(projectDir, "sibling-session", "{")
 
     // when
@@ -311,7 +311,7 @@ describe("session Jobs mirror IPC", () => {
     expect(sibling).toBeNull()
   })
 
-  it("#given a symlink at the exact output file #when writing #then atomic replacement does not modify the symlink target", () => {
+  it("#given a symlink at the exact output file #when writing #then atomic replacement does not modify the symlink target", async () => {
     // given
     const projectDir = makeTempDir("file-symlink-project")
     const parentSessionId = "session-file-symlink"
@@ -322,7 +322,7 @@ describe("session Jobs mirror IPC", () => {
     symlinkSync(victimPath, filePath, "file")
 
     // when
-    writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
+    await writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
 
     // then
     expect(readFileSync(victimPath, "utf-8")).toBe("untouched")
@@ -330,7 +330,7 @@ describe("session Jobs mirror IPC", () => {
     expect(readSessionJobsMirror(projectDir, parentSessionId, NOW)).toEqual(jobs)
   })
 
-  it("#given a symlinked project-hash directory #when writing #then it rejects the redirected parent", () => {
+  it("#given a symlinked project-hash directory #when writing #then it rejects the redirected parent", async () => {
     // given
     const projectDir = makeTempDir("directory-symlink-project")
     const parentSessionId = "session-directory-symlink"
@@ -340,14 +340,14 @@ describe("session Jobs mirror IPC", () => {
     symlinkSync(outsideDir, dirname(filePath), "dir")
 
     // when
-    const write = (): void => writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
+    const write = writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
 
     // then
-    expect(write).toThrow()
+    await expect(write).rejects.toThrow()
     expect(existsSync(join(outsideDir, basename(filePath)))).toBe(false)
   })
 
-  it("#given a symlinked jobs directory #when writing #then it does not create the project hash outside", () => {
+  it("#given a symlinked jobs directory #when writing #then it does not create the project hash outside", async () => {
     // given
     const projectDir = makeTempDir("jobs-symlink-project")
     const parentSessionId = "session-jobs-symlink"
@@ -360,10 +360,10 @@ describe("session Jobs mirror IPC", () => {
     expect(existsSync(outsideProjectPath)).toBe(false)
 
     // when
-    const write = (): void => writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
+    const write = writeSessionJobsMirror(projectDir, parentSessionId, jobs, NOW)
 
     // then
-    expect(write).toThrow()
+    await expect(write).rejects.toThrow()
     expect(existsSync(outsideProjectPath)).toBe(false)
   })
 

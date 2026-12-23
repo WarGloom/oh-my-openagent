@@ -1,4 +1,5 @@
 import { log } from "../../shared"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 
 type ProcessCleanupSignal = NodeJS.Signals | "beforeExit" | "exit"
 type ProcessCleanupErrorEvent = "uncaughtException" | "unhandledRejection"
@@ -248,7 +249,8 @@ export function registerManagerForCleanup(manager: CleanupTarget): void {
         log("[background-agent] Error during shutdown cleanup:", error)
       }
     }
-    cleanupPromise = Promise.allSettled(promises).then(() => {})
+    // The signal listeners exit the process after this, before the host disposes the plugin.
+    cleanupPromise = Promise.allSettled(promises).then(() => settleBackgroundFileWrites())
     cleanupPromise.then(() => {
       log("[background-agent] All shutdown cleanup completed")
     })

@@ -135,8 +135,8 @@ describe("TUI session Jobs", () => {
     const sessionB = "session-b"
     const sessionAJobs = [{ title: "A exact job", status: "running", toolCalls: 1, lastTool: "grep" }] as const
     const sessionBJobs = [{ title: "B exact job", status: "pending", toolCalls: 2, lastTool: "read" }] as const
-    writeSessionJobsMirror(tempDir, sessionA, sessionAJobs)
-    writeSessionJobsMirror(tempDir, sessionB, sessionBJobs)
+    await writeSessionJobsMirror(tempDir, sessionA, sessionAJobs)
+    await writeSessionJobsMirror(tempDir, sessionB, sessionBJobs)
     const hostileGlobalMirrors: readonly unknown[] = [
       snapshotWithActivity(tempDir),
       {

@@ -135,7 +135,7 @@ export class TuiStateMirror {
       if (this.stopped) {
         return
       }
-      writeMirror(this.snapshotInput.projectDir, snapshot)
+      await writeMirror(this.snapshotInput.projectDir, snapshot)
       const jobsByParentSession = new Map<string, JobRow[]>()
       for (const task of tasks) {
         const parentSessionId = task.parentSessionId
@@ -151,7 +151,10 @@ export class TuiStateMirror {
         this.snapshotInput.monitorManager?.getActiveMonitorLabels() ?? new Map<string, readonly string[]>()
       const sessionIds = new Set([...jobsByParentSession.keys(), ...monitorLabels.keys(), ...this.previousSessionIds])
       for (const parentSessionId of sessionIds) {
-        writeSessionJobsMirror(
+        if (this.stopped) {
+          return
+        }
+        await writeSessionJobsMirror(
           this.snapshotInput.projectDir,
           parentSessionId,
           jobsByParentSession.get(parentSessionId) ?? [],

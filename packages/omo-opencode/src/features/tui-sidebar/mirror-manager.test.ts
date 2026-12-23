@@ -298,7 +298,7 @@ describe("TuiStateMirror", () => {
     jest.setSystemTime(NOW)
     // given
     const projectDir = makeTempDir("zero-task-project")
-    writeSessionJobsMirror(
+    await writeSessionJobsMirror(
       projectDir,
       "another-session",
       [{ title: "Owned elsewhere", status: "running", toolCalls: 1, lastTool: "grep" }],

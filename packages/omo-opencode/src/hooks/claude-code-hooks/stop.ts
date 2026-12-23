@@ -1,5 +1,6 @@
 import type { StopInput, StopOutput, ClaudeHooksConfig } from "./types"
 import { findMatchingHooks, log } from "../../shared"
+import { settleBackgroundFileWrites } from "../../shared/background-file-writes"
 import { dispatchHook, getHookIdentifier } from "./dispatch-hook"
 import { getTodoPath } from "./todo"
 import { isHookCommandDisabled, type PluginExtendedConfig } from "./config-loader"
@@ -58,6 +59,8 @@ export async function executeStopHooks(
   if (matchers.length === 0) {
     return { block: false }
   }
+
+  if (ctx.transcriptPath) await settleBackgroundFileWrites({ filePath: ctx.transcriptPath })
 
   const stdinData: StopInput = {
     session_id: ctx.sessionId,

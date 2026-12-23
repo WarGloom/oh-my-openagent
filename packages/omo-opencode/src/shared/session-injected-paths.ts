@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+
+import { readFileAfterBackgroundWrites, removeFileInBackground, writeFileInBackground } from "./background-file-writes"
 
 export interface InjectedPathsData {
   sessionID: string
@@ -11,11 +12,9 @@ export function createInjectedPathsStorage(storageDir: string) {
   const getStoragePath = (sessionID: string): string => join(storageDir, `${sessionID}.json`)
 
   const loadInjectedPaths = (sessionID: string): Set<string> => {
-    const filePath = getStoragePath(sessionID)
-    if (!existsSync(filePath)) return new Set()
-
     try {
-      const content = readFileSync(filePath, "utf-8")
+      const content = readFileAfterBackgroundWrites(getStoragePath(sessionID))
+      if (content === null) return new Set()
       const data: InjectedPathsData = JSON.parse(content)
       return new Set(data.injectedPaths)
     } catch (error) {
@@ -28,24 +27,17 @@ export function createInjectedPathsStorage(storageDir: string) {
   }
 
   const saveInjectedPaths = (sessionID: string, paths: Set<string>): void => {
-    if (!existsSync(storageDir)) {
-      mkdirSync(storageDir, { recursive: true })
-    }
-
     const data: InjectedPathsData = {
       sessionID,
       injectedPaths: [...paths],
       updatedAt: Date.now(),
     }
 
-    writeFileSync(getStoragePath(sessionID), JSON.stringify(data, null, 2))
+    writeFileInBackground(getStoragePath(sessionID), JSON.stringify(data, null, 2))
   }
 
   const clearInjectedPaths = (sessionID: string): void => {
-    const filePath = getStoragePath(sessionID)
-    if (existsSync(filePath)) {
-      unlinkSync(filePath)
-    }
+    removeFileInBackground(getStoragePath(sessionID))
   }
 
   return {
