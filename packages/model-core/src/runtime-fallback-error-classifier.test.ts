@@ -636,4 +636,35 @@ describe("runtime fallback error classifier", () => {
     //#then
     expect(signal).toEqual({ signal: retryInfo.status })
   })
+
+  test("treats status 200 SSE provider timeouts as retryable without retrying 400 refusals or client TimeoutError", () => {
+    //#given
+    const retryableCases = [
+      { name: "provider.internal", data: { statusCode: 200, message: "api_error: Antigravity model phase timed out" } },
+      {
+        name: "provider.internal",
+        data: {
+          statusCode: 200,
+          message: "stream failed",
+          responseBody: '{"type":"error","error":{"type":"timeout_error","message":"Upstream request timed out"}}',
+        },
+      },
+    ]
+    const nonRetryableCases = [
+      { name: "provider.invalid-request", data: { statusCode: 400, message: "invalid_request_error: request blocked by safeguard policy" } },
+      { name: "provider.invalid-request", data: { statusCode: 400, message: "invalid_request_error: tool call timed out" } },
+      { name: "TimeoutError", data: { message: "The operation timed out" } },
+    ]
+
+    //#when / #then
+    expect(retryableCases.map((error) => isRuntimeFallbackRetryableError(error, DEFAULT_RETRY_CODES))).toEqual([
+      true,
+      true,
+    ])
+    expect(nonRetryableCases.map((error) => isRuntimeFallbackRetryableError(error, DEFAULT_RETRY_CODES))).toEqual([
+      false,
+      false,
+      false,
+    ])
+  })
 })

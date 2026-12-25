@@ -233,6 +233,10 @@ export function isRuntimeFallbackRetryableError(
     return true
   }
 
+  if (isRuntimeFallbackProviderTimeoutError(error, statusCode)) {
+    return true
+  }
+
   if (statusCode && retryOnErrors.includes(statusCode)) {
     return true
   }
@@ -263,4 +267,17 @@ function isRuntimeFallbackAuthError(error: unknown, statusCode: number | undefin
   const name = getRuntimeFallbackErrorName(error)?.toLowerCase()
   if (name === "provider.auth" || name === "providerautherror" || name === "authenticationerror") return true
   return AUTH_ERROR_PATTERNS.some((pattern) => pattern.test(message))
+}
+
+const PROVIDER_TIMEOUT_PATTERNS = [/\btimed\s+out\b/i, /\btimeout_error\b/i] as const
+
+function isRuntimeFallbackProviderTimeoutError(error: unknown, statusCode: number | undefined): boolean {
+  if (statusCode !== undefined && statusCode !== 200 && statusCode !== 408 && !(statusCode >= 500 && statusCode < 600)) {
+    return false
+  }
+  const name = getRuntimeFallbackErrorName(error)?.toLowerCase()
+  if (name === "timeouterror") return false
+  if (name === "timeout_error") return true
+  const evidence = getRuntimeFallbackErrorEvidence(error)
+  return PROVIDER_TIMEOUT_PATTERNS.some((pattern) => pattern.test(evidence))
 }

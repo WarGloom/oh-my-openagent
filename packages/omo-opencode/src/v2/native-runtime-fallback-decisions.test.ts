@@ -681,3 +681,66 @@ test("preserves Claude Max same-model retries for a temporary reset window", asy
   expect(event.decision).toEqual({ retry: true, delay: 10_000 })
   expect(f.fake.sessionCalls).toEqual([])
 })
+
+test("moves to the next model after one same-model retry on a status 200 SSE provider timeout", async () => {
+  // given
+  const error: V2StructuredError = {
+    type: "provider.internal",
+    status: 200,
+    message: "api_error: Antigravity model phase timed out",
+  }
+  const f = await fixture(error)
+  const retry2: V2RetryHookEvent = {
+    sessionID: "ses_decision",
+    agent: "sisyphus",
+    model: first,
+    error,
+    attempt: 2,
+    decision: { retry: true, delay: 1000 },
+  }
+  const retry3: V2RetryHookEvent = {
+    sessionID: "ses_decision",
+    agent: "sisyphus",
+    model: first,
+    error,
+    attempt: 3,
+    decision: { retry: true, delay: 1000 },
+  }
+
+  // when
+  await f.fake.triggerRetry(retry2)
+  const afterAttempt2 = (await f.fake.context.session.get({ sessionID: "ses_decision" })).model
+  await f.fake.triggerRetry(retry3)
+  const afterAttempt3 = (await f.fake.context.session.get({ sessionID: "ses_decision" })).model
+
+  // then
+  expect(retry2.decision).toEqual({ retry: true, delay: 1000 })
+  expect(afterAttempt2).toEqual(first)
+  expect(retry3.decision).toEqual({ retry: true, delay: 0 })
+  expect(afterAttempt3).toEqual({ ...second, variant: undefined })
+})
+
+test("keeps present behavior for a status 200 SSE provider timeout when no fallback model remains", async () => {
+  // given
+  const error: V2StructuredError = {
+    type: "provider.internal",
+    status: 200,
+    message: "api_error: Antigravity model phase timed out",
+  }
+  const f = await fixture(error, ["openai/gpt-6.1-sol"])
+  const event: V2RetryHookEvent = {
+    sessionID: "ses_decision",
+    agent: "sisyphus",
+    model: first,
+    error,
+    attempt: 3,
+    decision: { retry: true, delay: 1000 },
+  }
+
+  // when
+  await f.fake.triggerRetry(event)
+
+  // then
+  expect(event.decision).toEqual({ retry: true, delay: 1000 })
+  expect(f.fake.sessionCalls).toEqual([])
+})
