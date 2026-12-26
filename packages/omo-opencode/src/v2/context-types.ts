@@ -1,5 +1,11 @@
 import type { V2ToastRpc } from "./toast-channel"
-import type { V2ExperimentalSkillDomain, V2SkillDomain, V2SubagentSkillsDomain } from "./native-skill-types"
+import type {
+  V2ExperimentalSkillDomain,
+  V2SkillDomain,
+  V2SkillInfo,
+  V2SkillSnapshot,
+  V2SubagentSkillsDomain,
+} from "./native-skill-types"
 import type { NativeSubagentDomain } from "./native-subagent-types"
 import type { NativeWorktreeDomain } from "./native-team-worktrees"
 import type { NativeSessionHandoff } from "./session-handoff-types"
@@ -455,9 +461,18 @@ export type V2SessionMessage =
       readonly type: "user"
       readonly text: string
       readonly files?: ReadonlyArray<{ readonly uri: string; readonly name?: string }>
+      readonly skills?: ReadonlyArray<{ readonly id: string; readonly arguments?: string; readonly text?: string }>
     })
   | (V2MessageBase & { readonly type: "synthetic" | "system"; readonly text: string })
-  | (V2MessageBase & { readonly type: "skill"; readonly name: string; readonly text: string })
+  | (V2MessageBase & {
+      readonly type: "skill"
+      readonly name: string
+      readonly text: string
+      readonly agent?: string
+      readonly source?: V2SkillSnapshot["source"]
+      readonly definition?: V2SkillInfo
+      readonly arguments?: string
+    })
   | (V2MessageBase & { readonly type: "agent-switched"; readonly agent: string })
   | (V2MessageBase & { readonly type: "model-switched"; readonly model: V2ModelRef; readonly previous?: V2ModelRef })
   | (V2MessageBase & {

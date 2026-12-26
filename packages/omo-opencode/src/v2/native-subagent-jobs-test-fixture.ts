@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BackgroundManager } from "../features/background-agent/manager"
-import type { LaunchInput } from "../features/background-agent/types"
+import type { BackgroundTask, LaunchInput } from "../features/background-agent/types"
+import type { PluginInput } from "@opencode-ai/plugin"
 import { clearBackgroundTaskRegistryForTesting } from "../features/background-agent/task-registry"
 import { createFakePluginContext } from "./fake-plugin-context"
 import { bindV2BackgroundJobs, createPluginInput } from "./create-plugin-input"
@@ -32,7 +33,7 @@ export async function cleanupNativeFixtures(): Promise<void> {
 
 export async function fixture(
   options: {
-    readonly activate?: () => Promise<NativeDelegationSkills>
+    readonly activate?: (task: BackgroundTask, input: PluginInput) => Promise<NativeDelegationSkills>
     readonly restoredText?: string
     readonly denied?: boolean
     readonly cleanupDelay?: number
@@ -179,9 +180,9 @@ export async function fixture(
     lifecycle.findRetainedTask(sessionID, parentSessionID)) =>
     new V2NativeSubagentJobs(context, domain, {
       load,
-      activateSkills: async () =>
+      activateSkills: async (task) =>
         options.activate
-          ? options.activate()
+          ? options.activate(task, input)
           : { text: "skill content", activationIDs: ["activation-1"], selections: [{ id: "skill" }] },
       restoreSkills: async () => ({ text: options.restoredText ?? "accepted skill content" }),
       save,

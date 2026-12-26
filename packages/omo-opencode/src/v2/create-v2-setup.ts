@@ -113,6 +113,7 @@ export function createV2Setup(deps: V2SetupDeps): (context: V2PluginContext) => 
             agent: task.agent,
             names: task.skills ?? [],
             commandSkills: task.nativePrompt?.skills,
+            continuation: task.nativeContinued === true && task.nativeInvocation?.kind === "tool",
           })
         },
         restoreSkills: (task) => {
