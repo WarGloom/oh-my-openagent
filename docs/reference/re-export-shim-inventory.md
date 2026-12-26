@@ -10,7 +10,7 @@ Generated command:
 git ls-files packages/omo-opencode/src packages/omo-codex/src | grep '\.ts$' | sort | xargs awk 'FNR==1 && /^export (\*|\{).*from ["'"'"']@oh-my-opencode\// { print FILENAME }'
 ```
 
-Snapshot date: 2026-12-06. Total shim exports found: 230.
+Snapshot date: 2026-12-26. Total shim exports found: 230.
 
 ## Aggregate By Target Package
 
@@ -23,8 +23,7 @@ Snapshot date: 2026-12-06. Total shim exports found: 230.
 | `@oh-my-opencode/hashline-core` | 10 |
 | `@oh-my-opencode/mcp-client-core` | 20 |
 | `@oh-my-opencode/model-core` | 6 |
-| `@oh-my-opencode/omo-codex` | 41 |
-| `@oh-my-opencode/omo-config-core` | 1 |
+| `@oh-my-opencode/omo-codex` | 42 |
 | `@oh-my-opencode/openclaw-core` | 22 |
 | `@oh-my-opencode/rules-engine` | 4 |
 | `@oh-my-opencode/skills-loader-core` | 33 |
@@ -74,13 +73,13 @@ Snapshot date: 2026-12-06. Total shim exports found: 230.
 | `packages/omo-opencode/src/cli/install-codex/index.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/install-codex.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/lazycodex-version-stamp.ts` | `@oh-my-opencode/omo-codex` |
+| `packages/omo-opencode/src/cli/install-codex/legacy-claude-install.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/link-cached-plugin-agents.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/lsp-daemon-reaper.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/toml-section-editor.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/install-codex/types.ts` | `@oh-my-opencode/omo-codex` |
 | `packages/omo-opencode/src/cli/provider-model-id-transform.ts` | `@oh-my-opencode/model-core` |
 | `packages/omo-opencode/src/config/schema/git-env-prefix.ts` | `@oh-my-opencode/skills-loader-core` |
-| `packages/omo-opencode/src/config/schema/runtime-fallback.ts` | `@oh-my-opencode/omo-config-core` |
 | `packages/omo-opencode/src/config/schema/team-mode.ts` | `@oh-my-opencode/team-core` |
 | `packages/omo-opencode/src/features/boulder-state/format-duration.ts` | `@oh-my-opencode/utils` |
 | `packages/omo-opencode/src/features/boulder-state/top-level-task.ts` | `@oh-my-opencode/boulder-state` |
