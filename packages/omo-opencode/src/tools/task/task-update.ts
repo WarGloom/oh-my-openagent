@@ -21,6 +21,7 @@ export function createTaskUpdateTool(config: Partial<OhMyOpenCodeConfig>, ctx?: 
 Supports updating: subject, description, status, activeForm, owner, metadata.
 For blocks/blockedBy: use addBlocks/addBlockedBy to append (additive, not replacement).
 For metadata: merge with existing, set key to null to delete.
+Set \`metadata: {"waiting_on": "user"}\` to mark a task as waiting for the user or another person, such as a reviewer, and stop its continuation reminders; set \`waiting_on\` to \`null\` to resume them.
 Syncs to OpenCode Todo API after update.
 
 **IMPORTANT - Always pass \`subject\`:** Include the task's current subject on every call,

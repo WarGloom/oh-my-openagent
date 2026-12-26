@@ -86,7 +86,7 @@ export function createMonitorStart(
 ): ToolDefinition {
   return tool({
     description:
-      "Start a non-interactive background monitor command. The command is not run through a shell. Output is delivered automatically to the parent session; use labels instead of raw commands in transcripts.",
+      "Start a non-interactive background monitor command. The command is not run through a shell. Output is delivered automatically to this session; use labels instead of raw commands in transcripts. When a subagent starts a monitor, the output goes to its direct parent session and does not wake the subagent. A subagent that must wait itself uses a background shell command or background Code Mode script, whose result wakes it.",
     args: {
       command: tool.schema.string().describe("Command to run in the background monitor (no shell; use bash -c '...' for pipes, redirects or &&/||)"),
       label: tool.schema.string().optional().describe("Safe human-facing label for the monitor"),
