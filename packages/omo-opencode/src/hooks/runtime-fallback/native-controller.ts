@@ -207,7 +207,7 @@ export function createNativeFallbackController(deps: HookDeps) {
       snapshots.clear()
     },
     observeQuota: quota.observe,
-    /** Keeps every session off the models that share an exhausted quota until its long reset. */
+    /** Keeps every session off the models that share an exhausted quota until its reset or the next re-check. */
     async recordExhaustedQuota(
       model: string,
       error: unknown,

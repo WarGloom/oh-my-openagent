@@ -527,7 +527,7 @@ describe("native runtime fallback", () => {
     ])
   })
 
-  test("skips every model of an exhausted Antigravity quota in all sessions until the reported reset", async () => {
+  test("skips every model of an exhausted Antigravity quota in all sessions until the re-check", async () => {
     // given
     const clock = installRuntimeFallbackTestClock(Date.parse("2026-12-22T10:58:07Z"))
     cleanups.push(clock.restore)
@@ -574,9 +574,9 @@ describe("native runtime fallback", () => {
     expect(other.fake.sessionCalls).toEqual([
       { kind: "switchModel", sessionID: "ses_other", model: { ...first, variant: undefined } },
     ])
-    await clock.advanceBy(58 * 3_600_000)
+    await clock.advanceBy(29 * 60_000)
     expect(await getNativeUnavailableModels(other.input.client)).toEqual(exhausted)
-    await clock.advanceBy(42 * 60_000)
+    await clock.advanceBy(60_000)
     expect(await getNativeUnavailableModels(other.input.client)).toEqual(new Set())
     await other.fake.triggerPrompt({ sessionID: "ses_other", messageID: "msg_reset", prompt: { text: "next" } })
     expect(other.fake.sessionCalls.at(-1)).toEqual({
@@ -643,6 +643,27 @@ describe("native runtime fallback", () => {
     expect(f.fake.sessionCalls.slice(before)).toEqual([
       { kind: "switchModel", sessionID: "ses_main", model: { ...second, variant: undefined } },
     ])
+  })
+
+  test("tries a quota that resets in days again after 30 minutes and blocks it on a new refusal", async () => {
+    // given
+    const clock = installRuntimeFallbackTestClock()
+    cleanups.push(clock.restore)
+    const model = { providerID: "meridian-agy", id: "first" }
+    const config = { agents: { sisyphus: { models: ["meridian-agy/first", "anthropic/second"] } } }
+    const f = fixture(config, [], model, [hostModel("meridian-agy", "first"), hostModel("anthropic", "second")])
+    await install(f)
+    const error = { type: "provider.quota", message: "quota exceeded", retryAfterMs: 3 * 86_400_000 }
+    await f.fake.triggerRetry(retry(error, { model }))
+    const blocked = await getNativeUnavailableModels(f.input.client)
+    // when
+    await clock.advanceBy(30 * 60_000)
+    const rechecked = await getNativeUnavailableModels(f.input.client)
+    await f.fake.triggerRetry(retry(error, { sessionID: "ses_other", model }))
+    // then
+    expect(blocked).toEqual(new Set(["meridian-agy/first"]))
+    expect(rechecked).toEqual(new Set())
+    expect(await getNativeUnavailableModels(f.input.client)).toEqual(blocked)
   })
 
   test("does not share a quota failure that resets within minutes", async () => {
@@ -1066,7 +1087,7 @@ describe("native runtime fallback", () => {
   test.each([
     { response: { body: '{"type":"error","error":{"type":"rate_limit_error","retry_after":86400}}' } },
     { retryAfterMs: 86_400_000 },
-  ])("retains the provider reset deadline through exhausted recovery and primary restoration", async (window) => {
+  ])("retains the re-check deadline of a longer provider reset through exhausted recovery and primary restoration", async (window) => {
     const clock = installRuntimeFallbackTestClock()
     cleanups.push(clock.restore)
     const f = fixture({
@@ -1089,7 +1110,7 @@ describe("native runtime fallback", () => {
     )
     expect(exhausted.decision).toEqual({ retry: false })
     expect((await f.fake.context.session.get({ sessionID: "ses_main" })).model?.id).toBe("second")
-    await clock.advanceBy(86_339_000)
+    await clock.advanceBy(1_739_000)
     history.push({ type: "user", id: "msg_after_reset", text: "next", time: { created: Date.now() } })
     const restored = await f.fake.triggerRetry(
       retry({ type: "provider.quota", message: "quota exceeded" }, { model: second }),

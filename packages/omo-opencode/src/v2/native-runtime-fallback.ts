@@ -206,7 +206,7 @@ export async function installNativeRuntimeFallback(
         knownExhausted: true,
         error: {
           type: "provider.quota",
-          message: `Model quota is exhausted until ${new Date(exhaustedUntil).toISOString()}.`,
+          message: `Model quota was exhausted; next try at ${new Date(exhaustedUntil).toISOString()}.`,
           retryAfterMs: exhaustedUntil - Date.now(),
         },
       },

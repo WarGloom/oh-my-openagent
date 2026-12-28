@@ -15,14 +15,18 @@ const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d
 const RESETS_IN = /\bresets in ((?:\d+(?:\.\d+)?\s*[dhms]\s*)+)/
 const ANTIGRAVITY_QUOTA = /\bindividual quota reached\b/
 
+/** A quota can return before its stated reset, so a refusal is trusted only this long before the model is tried again. */
+const RECHECK_MS = 30 * 60 * 1000
+
 type QuotaResets = Map<string, Map<string, number>>
 
-/** The provider's reset time. The message wins over a shorter Retry-After, which Meridian caps at one day. */
+/** How long a refusal blocks its model: the provider's reset, at most RECHECK_MS. The message wins over a shorter Retry-After. */
 export function quotaResetMs(error: unknown): number | undefined {
   const retryAfter = getRuntimeFallbackRetryAfterMs(error)
   const stated = RESETS_IN.exec(getRuntimeFallbackErrorEvidence(error))?.[1]
   const statedMs = stated === undefined ? null : parseDuration(stated)
-  return statedMs === null ? retryAfter : Math.max(retryAfter ?? 0, statedMs)
+  const resetMs = statedMs === null ? retryAfter : Math.max(retryAfter ?? 0, statedMs)
+  return resetMs === undefined ? undefined : Math.min(resetMs, RECHECK_MS)
 }
 
 /**
