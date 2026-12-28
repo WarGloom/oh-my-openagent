@@ -136,6 +136,7 @@ describe("TUI sidebar polling", () => {
     const disposers: (() => void)[] = []
     let registration: TuiSlotPlugin | undefined
     let scheduledTicks: Array<() => void | Promise<void>> = []
+    let renderFailure: string | undefined
 
     globalThis.setTimeout = ((callback: () => void | Promise<void>, delay?: number) => {
       if (delay === POLL_INTERVAL_MS) {
@@ -193,6 +194,7 @@ describe("TUI sidebar polling", () => {
       renderer: {
         requestRender: (): void => {
           calls.push("render")
+          if (renderFailure !== undefined) throw renderFailure
         },
       },
       lifecycle: {
@@ -239,10 +241,22 @@ describe("TUI sidebar polling", () => {
       await writeSessionJobsMirror(tempDir, "ses-jobs", [])
       const idleTick = scheduledTicks.at(-1)
       if (!idleTick) throw new Error("next sidebar poll was not scheduled")
+      scheduledTicks = []
       await idleTick()
       expect(calls).toEqual(["register", "register", "render", "render", "render"])
       await mountedSidebar.renderOnce()
       expect(mountedSidebar.captureCharFrame()).not.toContain("runtime-job")
+
+      await writeSessionJobsMirror(tempDir, "ses-jobs", [
+        { title: "runtime-job", status: "running", toolCalls: 0, lastTool: null },
+      ])
+      const failingTick = scheduledTicks.at(-1)
+      if (!failingTick) throw new Error("next sidebar poll was not scheduled")
+      scheduledTicks = []
+      renderFailure = "renderer is gone"
+      await failingTick()
+      expect(calls).toHaveLength(6)
+      expect(scheduledTicks).toHaveLength(1)
     } finally {
       for (const dispose of disposers) dispose()
       mountedSidebar.renderer.destroy()
@@ -300,12 +314,18 @@ describe("TUI sidebar polling", () => {
     expect(reportedErrors).toEqual([pollError])
   })
 
-  it("#given a non-Error throw during polling #when the poll error handler runs #then the value is rethrown", async () => {
+  it("#given a non-Error throw during polling #when the poll error handler runs #then it is reported as an Error", async () => {
     // given
-    const thrownValue = "bad poll state"
+    const reportedErrors: Error[] = []
     const { handleTuiPollError } = await import("./tui")
 
-    expect(() => handleTuiPollError(thrownValue)).toThrow(thrownValue)
+    // when
+    handleTuiPollError("bad poll state", (error) => {
+      reportedErrors.push(error)
+    })
+
+    // then
+    expect(reportedErrors).toEqual([new Error("bad poll state")])
   })
 
   it("#given a Team member session id #when navigating #then it opens the OpenCode session route", () => {

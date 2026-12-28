@@ -4555,9 +4555,13 @@ export class BackgroundManager {
                 : 0) / 1000,
             ) + "s",
         })
-        task.status = "error"
-        task.error = errorMessage
-        task.completedAt = new Date()
+        if (task.currentAttemptID) {
+          finalizeAttempt(task, task.currentAttemptID, "error", errorMessage)
+        } else {
+          task.status = "error"
+          task.error = errorMessage
+          task.completedAt = new Date()
+        }
         this.clearFallbackRetryResultsForTask(task)
         if (!wasPending && task.rootSessionId) {
           this.unregisterRootDescendant(task.rootSessionId)

@@ -136,11 +136,7 @@ export function handleTuiPollError(
   error: unknown,
   reportPollError: (error: Error) => void = (pollError) => log("[tui-sidebar] polling failed", { error: pollError }),
 ): void {
-  if (error instanceof Error) {
-    reportPollError(error)
-    return
-  }
-  throw error
+  reportPollError(error instanceof Error ? error : new Error(String(error)))
 }
 
 const module: DualTuiPluginModule = {
@@ -223,11 +219,7 @@ const module: DualTuiPluginModule = {
           api.renderer.requestRender()
         }
       } catch (error) {
-        if (error instanceof Error) {
-          handleTuiPollError(error)
-        } else {
-          throw error
-        }
+        handleTuiPollError(error)
       } finally {
         inFlight = false
         if (!disposed) schedule()

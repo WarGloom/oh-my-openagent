@@ -1,80 +1,25 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict"
+import { once } from "node:events"
 import { readFileSync } from "node:fs"
-import { isAbsolute } from "node:path"
-import { flatAdoptionMutations } from "./flat-adoption-mutations.mjs"
-import { pathToFileURL } from "node:url"
+import { availableParallelism } from "node:os"
+import { Worker } from "node:worker_threads"
 import { autoModeMutations } from "./auto-mode-mutations.mjs"
+import { sessionLossMutations } from "./bundled-shell-session-loss-mutations.mjs"
+import { computerSessionMutations } from "./computer-session-mutations.mjs"
+import { configMigrationLockMutations } from "./config-migration-lock-mutations.mjs"
+import { memoryJournalLockMutations } from "./memory-journal-lock-mutations.mjs"
+import { flatAdoptionMutations } from "./flat-adoption-mutations.mjs"
+import { bundledShellMutations } from "./omo-native-bundled-shell-mutations.mjs"
+import { postMutationFormatterMutations } from "./post-mutation-formatter-mutations.mjs"
+import { evaluateModels } from "./review-evidence.mjs"
+import { continuationSteerMutations } from "./ulw-loop-continuation-steer-mutations.mjs"
 
 // #17383: Change one transition at a time. Require both the property and the action that exposes the fault.
 const faults = {
-  "omo-native-bundled-shell": [
-    [
-      '  } else phase[id] = bash === build ? "rest" : AFTER_SHELL',
-      '  } else phase[id] = bash === build ? "rest" : "refused"',
-      "intactPayloadAlwaysStarts",
-      "writeTemp",
-    ],
-    ['if (ok) shellMarker = "none"', "if (ok) shellMarker = build", "shellMarkerMeansEveryFile", "clearShellMarker"],
-    ['if (ok) shellMarker = "none"', "", "shellMarkerMeansEveryFile", "renameBash"],
-    [
-      "  if (ok) removed = false\n  phase[id] = bash === build ?",
-      '  if (ok) removed = false\n  phase[id] = bash !== "none" ?',
-      "shellMarkerMeansEveryFile",
-      "markShell",
-    ],
-    [
-      'phase[id] = mainMarker === build ? AFTER_MAIN : "main"',
-      'phase[id] = mainMarker === build ? "running" : "main"',
-      "incompleteShellIsRetried",
-      "start",
-    ],
-    [
-      '(whole && shellMarker === build) || saw[id] === "again"',
-      "shellMarker === build",
-      "incompleteShellIsRetried",
-      "checkShellMarker",
-    ],
-    [
-      '(whole && shellMarker === build) || saw[id] === "again"',
-      "whole && shellMarker === build",
-      "secondLossIsNotUnpackedAgain",
-      "checkShellMarker",
-    ],
-    [
-      'ok ? (saw[id] === "lost" ? "note" : "load") : AFTER_SHELL',
-      'ok ? "load" : AFTER_SHELL',
-      "repairIsRecordedFirst",
-      "clearShellMarker",
-    ],
-    [
-      'restoredMarker === build ? "again"',
-      'restoredMarker !== "none" ? "again"',
-      "incompleteShellIsRetried",
-      "checkShellMarker",
-    ],
-    ['embedded === "intact" ? "temp" : "refused"', '"temp"', "corruptBytesNeverInstalled", "renameBash"],
-    [
-      "temp[id] = false\n  if (ok) bash",
-      "if (ok) temp[id] = false\n  if (ok) bash",
-      "settledPassLeavesNoTemp",
-      "renameBash",
-    ],
-    // The order before #17729's review: the shell pass ahead of the copy of the executable.
-    [
-      'AFTER_MAIN = "copy"\nconst AFTER_COPY = "check"\nconst AFTER_SHELL = "running"',
-      'AFTER_MAIN = "check"\nconst AFTER_COPY = "running"\nconst AFTER_SHELL = "copy"',
-      "shellNeverTakesTheExecutablesSpace",
-      "copyExecutable",
-    ],
-    [
-      "  leftover = { p1: false, p2: false }\n",
-      "  leftover = { p1: false, p2: false }\n  temp = { p1: false, p2: false }\n",
-      "sweepSparesLiveWriters",
-      "sweepLeftovers",
-    ],
-    ["  leftover = { p1: false, p2: false }\n", "", "sweepRemovesOwnLeftover", "sweepLeftovers"],
-  ],
+  "omo-native-bundled-shell": bundledShellMutations,
+  "bundled-shell-session-loss": sessionLossMutations,
+  ...computerSessionMutations,
   "recall-text-store": [
     ["  if (lock === (second ? 2 : 1)) return\n", "", "writeEmptiesHeap", "release"],
     [
@@ -87,7 +32,7 @@ const faults = {
       '  if (oldFile === "published" && oldHolds === revision) return "old"\n',
       '  if (oldFile !== "absent" && oldHolds === revision) return "old"\n',
       "adoptedFilesAreComplete",
-      "load",
+      "load_1",
     ],
     ['  if (find(revision) !== "heap") return\n', "", "blobWrittenOnce", "publish"],
     ["  if (!covered) return\n", "", "liveTextKept", "removeOld"],
@@ -256,6 +201,23 @@ const faults = {
   ],
   "remote-watch-boundary": [["if (seq >= 257)", "if (seq > 257)", "atMostOncePerAttach", "replay"]],
   "remote-watch-compaction": [["if (seq <= high)", "if (seq < high)", "noDuplicateStatus", "replay"]],
+  "session-transition-overlap": [
+    [
+      '  switches--\n  sync("a")',
+      '  switches--\n  if (compacting && switches === 0 && buffered) {\n    mark = "compacting"\n    buffered = false\n    delivered = true\n    return\n  }\n  sync("a")',
+      "deliversOnlyWhenIdle",
+      "switchFail",
+    ],
+    // Lost closing event: the engine never sends session_switch_failed; wrongly treating the
+    // compaction end as its close would release the buffer before session_start (expected: held
+    // until session_start drops/delivers it, as today).
+    [
+      '  compacting = false\n  sync("a")',
+      '  compacting = false\n  if (lostSwitch) switches = 0\n  sync("a")',
+      "lostEventKeepsBufferHeld",
+      "compactEnd",
+    ],
+  ],
   "omo-native-setup": [
     ['phase = "replan"', 'phase = "consent"', "choicesUseCurrentProviders", "consent"],
     ['if (all || answer === "apply")', 'if (all || answer !== "error")', "needsApproval", "consent"],
@@ -585,6 +547,10 @@ const faults = {
       "lateEnd",
     ],
   ],
+  "memory-journal-lock": memoryJournalLockMutations,
+  "post-mutation-formatter": postMutationFormatterMutations,
+  "config-migration-lock": configMigrationLockMutations,
+  "ulw-loop-continuation-steer": continuationSteerMutations,
   "computer-win32-presence": [
     ["  if (monitors === placedFor) {", "  if (true) {", "followedMarksMatchTheMonitors", "answer"],
     [
@@ -599,6 +565,24 @@ const faults = {
       "loweredMarksAreGone",
       "lowered",
     ],
+  ],
+  "computer-x11-background-click": [
+    ['press = "waiting"\n', 'press = "waiting"\n  downs += 1\n', "noButtonIsLeftDown", "pressDown"],
+    [
+      'if (stopped || !aimed || press !== "waiting") return',
+      'if (!aimed || press !== "waiting") return',
+      "nothingIsSentAfterAStop",
+      "release",
+    ],
+    ['  if (owner !== "listed") return\n', "", "nothingIsSentToAnotherProcess", "release"],
+    [
+      '  press = "none"\n}\n\nexport function pressDown',
+      "}\n\nexport function pressDown",
+      "aClickBelongsToOneCall",
+      "release",
+    ],
+    ["reading = true\n  shown = false", "reading = true", "noFrameHoldsTheMark", "finishRead"],
+    ["  shown = wanted\n", "  shown = true\n", "aReadLeavesTheMarkAsItWas", "finishRead"],
   ],
   "computer-win32-input-guard": [
     [
@@ -633,13 +617,7 @@ const faults = {
       "enginePresses",
     ],
     ['  if (lossRead) {\n    session = "ending"\n    return\n  }\n', "", "aLostGuardIsNeverHealthy", "pollTakes"],
-    [
-      '  thread = "answers"\n  closed = true\n}',
-      '  thread = "answers"\n}',
-      "awayThreadLosesItsHooks",
-      "timeIsOver",
-      "liveness-violation",
-    ],
+    ['  thread = "answers"\n  closed = true\n}', '  thread = "answers"\n}', "noUserKeyStaysDown", "settle"],
     [
       '  if (down && kind !== "escape" && !closed && !limit) {\n',
       '  if (down && kind === "press" && !closed && !limit) {\n',
@@ -943,6 +921,41 @@ const faults = {
     ],
     ['  entry = "absent"\n  lookAgain = false', "  lookAgain = false", "heldExactlyBySessions", "closeSession"],
   ],
+  "startup-request-gate": [
+    [
+      "  inputSeen = true\n  quietProgress = 0\n",
+      '  inputSeen = true\n  openBy("input")\n',
+      "inputDoesNotOpenGate",
+      "input",
+    ],
+    [
+      "export function answer() {\n  answerSeen = true\n}",
+      'export function answer() {\n  answerSeen = true\n  openBy("answer")\n}',
+      "answerIsNotTheGate",
+      "answer",
+    ],
+    [
+      '  if (!shutdown) openBy("request")',
+      "  // old rule: request left did not open the gate",
+      "requestLeftOpensGate",
+      "requestLeft",
+    ],
+    [
+      'if (quietProgress >= 2) openBy("quiet")',
+      "if (quietProgress >= 2) runQueued()",
+      "quietElapsedOpensGate",
+      "typing",
+    ],
+    ['if (maxProgress >= 4) openBy("limit")', "if (maxProgress >= 4) runQueued()", "limitOpensGate", "typing"],
+    ['  if (gate === "open") return\n', "", "openedAtMostOnce", "requestLeft"],
+    ["  shutdown = true\n  queued = false\n", "  shutdown = true\n", "shutdownDropsQueued", "stop"],
+    [
+      "export function typing() {\n  typed = true\n  advance()\n}",
+      'export function typing() {\n  typed = true\n  quietProgress = 0\n  if (maxProgress < 4) maxProgress += 1\n  if (maxProgress >= 4) openBy("limit")\n}',
+      "typingWithoutInputOpensOnQuiet",
+      "typing",
+    ],
+  ],
 }
 
 const { models } = JSON.parse(readFileSync("specs/tla/manifest.json", "utf8"))
@@ -953,33 +966,47 @@ assert.deepEqual(
   "Expected controls for every registered model and no extras",
 )
 
-const modulePath = process.env.TLA_PACKAGE_PATH ?? "tla"
-const tla = await import(isAbsolute(modulePath) ? pathToFileURL(modulePath).href : modulePath)
-
-async function check(source, fileName, checkDeadlock) {
-  const compiled = await tla.compile({ source, fileName })
-  const options = { ...compiled, workers: 1 }
-  if (checkDeadlock === true) {
-    options.config = { ...tla.parseConfig(compiled.config), checkDeadlock: true }
-  }
-  return tla.check(options)
-}
-
-for (const { id, spec, checkDeadlock } of models) {
+const checks = models.flatMap(({ id, spec, checkDeadlock }) => {
   assert.ok(faults[id].length > 0, `${id}: no mutations`)
   const source = readFileSync(spec, "utf8")
-  const baseline = await check(source, spec, checkDeadlock)
-  assert.equal(baseline.status, "success", `${id}: baseline failed: ${baseline.failure?.message ?? baseline.status}`)
-  for (const [before, after, property, action, kind = "invariant-violation"] of faults[id]) {
+  const baseline = { id, spec, checkDeadlock, source, label: `${id}: baseline`, expected: { status: "success" } }
+  const mutants = faults[id].map(([before, after, property, action, status = "invariant-violation"]) => {
     const label = `${id}: ${before} -> ${after}`
     const parts = source.split(before)
     assert.equal(parts.length, 2, `${label}: expected exactly one mutation target`)
-    const result = await check(parts.join(after), spec, checkDeadlock)
-    assert.equal(result.status, kind, `${label}: expected ${property}, got ${result.status}`)
-    const { name, trace } = result.violation
-    assert.equal(name, property, `${label}: unexpected property`)
-    const actions = trace.slice(1).map((step) => step.action)
-    assert.equal(actions.at(-1), action, `${label}: unexpected counterexample`)
-    console.log(`${id}: ${kind} ${name} via ${actions.join(" -> ")}`)
+    return { id, spec, checkDeadlock, source: parts.join(after), label, expected: { status, property, action } }
+  })
+  return [baseline, ...mutants]
+})
+
+// A model with many states outlasts all the small ones, so the slots are shared by checks, not by models.
+const MAX_WORKERS = 4
+const idle = []
+
+async function run({ id, spec, checkDeadlock, source, label, expected }) {
+  const worker = idle.pop() ?? new Worker(new URL("./tla-mutation-worker.mjs", import.meta.url))
+  worker.postMessage({ source, spec, checkDeadlock })
+  const [{ status, property, actions, error, distinctStates, seconds }] = await once(worker, "message")
+  idle.push(worker)
+  const found = status === "success" ? { status } : { status, property, action: actions?.at(-1) }
+  // Several endless runs can break a liveness property, and the Node.js version decides which one the checker shows.
+  if (status === "liveness-violation") found.action = expected.action
+  try {
+    assert.deepEqual(found, expected, `${label}: ${error ?? "unexpected result"}`)
+  } catch (failure) {
+    return failure.message
   }
+  const answer = status === "success" ? "baseline holds" : `${status} ${property} via ${actions.join(" -> ")}`
+  console.log(`${id}: ${answer} (${distinctStates} states, ${seconds.toFixed(1)} s)`)
+  return undefined
 }
+
+const startedAt = performance.now()
+const slots = Math.min(MAX_WORKERS, availableParallelism())
+const failures = (await evaluateModels(checks, run, slots)).filter((failure) => failure !== undefined)
+await Promise.all(idle.map((worker) => worker.terminate()))
+const seconds = Math.round((performance.now() - startedAt) / 1000)
+console.log(
+  `${models.length} models, ${checks.length - models.length} faults, ${failures.length} failures, ${slots} workers, ${seconds} s`,
+)
+assert.equal(failures.length, 0, failures.join("\n\n"))

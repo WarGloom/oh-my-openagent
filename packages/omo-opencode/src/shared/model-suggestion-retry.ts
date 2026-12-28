@@ -72,11 +72,15 @@ function shouldReleaseReservationAfterFailedAsyncPrompt(error: unknown): boolean
   return parseModelSuggestionFromCore(error) !== null || isAgentResolutionError(error)
 }
 
-function suggestionMatchesRequestedModel(
+function suggestionReplacesRequestedModel(
   suggestion: ModelSuggestionInfo,
   model: { providerID: string; modelID: string },
 ): boolean {
-  return suggestion.providerID === model.providerID && suggestion.modelID === model.modelID
+  return (
+    suggestion.providerID === model.providerID &&
+    suggestion.modelID === model.modelID &&
+    suggestion.suggestion !== model.modelID
+  )
 }
 
 function releaseReservationAfterFailedAsyncPrompt(sessionID: string, source: string, error: unknown): void {
@@ -147,7 +151,7 @@ export async function promptWithModelSuggestionRetry(
     if (isInternalPromptFenced(args.path.id)) throw error
     const suggestion = parseModelSuggestionFromCore(error)
     const requestedModel = args.body.model
-    if (!suggestion || !requestedModel || !suggestionMatchesRequestedModel(suggestion, requestedModel)) {
+    if (!suggestion || !requestedModel || !suggestionReplacesRequestedModel(suggestion, requestedModel)) {
       releaseReservationAfterFailedAsyncPrompt(args.path.id, "model-suggestion-retry", error)
       throw error
     }
@@ -231,7 +235,7 @@ export async function promptSyncWithModelSuggestionRetry(
     if (isInternalPromptFenced(args.path.id)) throw error
     const requestedModel = args.body.model
     const suggestion = parseModelSuggestionFromCore(error)
-    if (!suggestion || !requestedModel || !suggestionMatchesRequestedModel(suggestion, requestedModel)) {
+    if (!suggestion || !requestedModel || !suggestionReplacesRequestedModel(suggestion, requestedModel)) {
       throw error
     }
 
