@@ -191,7 +191,7 @@ export class MonitorOutputInjector {
       originals: [...batches],
       order,
       terminalObserved,
-      shouldReply: explicitMatch || (!last.batch.stillRunning && !terminalObserved),
+      shouldReply: last.batch.suppressReply === true ? false : explicitMatch || (!last.batch.stillRunning && !terminalObserved),
     }
   }
 

@@ -21,6 +21,7 @@ export type MonitorPromptClient = PromptDispatchClient & InternalPromptDispatchA
 export interface MonitorInjector {
   queueBatch(record: MonitorRecord, batch: OutputBatch, firstRetainedMatch?: () => number): void
   flushMonitor(monitorId: string): Promise<void>
+  getPendingBatches?(monitorId: string): OutputBatch[]
   hasPendingTerminalOutput?(monitorId: string): boolean
   acknowledgeOutput?(record: MonitorRecord, lines: readonly OutputLine[], terminalObserved: boolean): void
   discardMonitor?(monitorId: string): void
@@ -30,6 +31,8 @@ export interface MonitorInjector {
 export interface InternalMonitorState {
   record: MonitorRecord
   initiatorSessionId: string
+  supervisorSessionId?: string
+  hostManagedExit?: true
   process: MonitoredProcess
   ring: MonitorRingBuffer
   batcher: MonitorBatcher

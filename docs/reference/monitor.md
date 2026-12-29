@@ -1,6 +1,6 @@
 # Monitor Reference
 
-Monitor runs non-interactive shell commands in the background and streams their output back into the primary agent session. It is meant for long-running observation tasks, such as watching a dev server, test watcher, log tail, or build process while the agent continues working.
+Monitor runs non-interactive shell commands in the background and streams their output back into the session that started it. It is meant for long-running observation tasks, such as watching a dev server, test watcher, log tail, or build process while the agent continues working.
 
 The feature is off by default. When enabled, it exposes four tools: `monitor_start`, `monitor_stop`, `monitor_list`, and `monitor_output`.
 
@@ -65,7 +65,7 @@ If OpenCode's Bash permission gate is available to the plugin, Monitor asks that
 
 Starts a non-interactive background command. Subagent sessions are allowed.
 
-When a subagent starts a monitor, the direct parent owns delivery, retention, cleanup, and capacity. The initiating subagent can also list, stop, and read only that monitor. The relationship comes from the host session record. Callers cannot supply another session as an access target.
+When a subagent starts a monitor, the subagent owns delivery, retention, cleanup, and capacity, and matching lines or monitor exit wake the subagent while its task stays open. Its direct parent can still list, read, and stop that monitor. The relationship comes from the host session record. Callers cannot supply another session as an access target.
 
 Arguments:
 
@@ -190,8 +190,8 @@ Monitor is intentionally narrow in this release.
 - No PTY.
 - No interactive commands.
 - A monitor survives a server restart only on an OpenCode 2.x host that runs plugin commands in its process daemon.
-- A subagent can start a monitor. Its direct parent owns delivery, retention, cleanup, and capacity.
-- The initiating subagent keeps access to monitors it started. It cannot access sibling monitors.
+- A subagent can start a monitor. The subagent owns delivery, retention, cleanup, and capacity, and is woken by matching lines or monitor exit while its task stays open.
+- The direct parent can still inspect and stop a direct child's monitor. Siblings cannot access each other's monitors.
 - No auto-restart.
 - No file-watch abstraction.
 - No CI parser.

@@ -31,12 +31,18 @@ function toV2Result(result: ToolResult, warn: (message: string) => void): V2Tool
   return { content, ...(metadata === undefined ? {} : { metadata }) }
 }
 
+const v2ToolExecuteContexts = new WeakMap<object, V2ToolExecuteContext>()
+
+export function getV2ToolExecuteContext(toolContext: unknown): V2ToolExecuteContext | undefined {
+  return typeof toolContext === "object" && toolContext !== null ? v2ToolExecuteContexts.get(toolContext) : undefined
+}
+
 function toV1Context(
   name: string,
   context: V2ToolExecuteContext,
   deps: ToolBridgeDeps,
 ): ToolContext & { readonly callID: string } {
-  return {
+  const v1Context: ToolContext & { readonly callID: string } = {
     sessionID: context.sessionID,
     messageID: context.messageID,
     callID: context.id,
@@ -79,6 +85,8 @@ function toV1Context(
       }
     },
   }
+  v2ToolExecuteContexts.set(v1Context, context)
+  return v1Context
 }
 
 type FieldSchema = ToolDefinition["args"][string]

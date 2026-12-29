@@ -4,7 +4,9 @@ import { tokenizeCommand } from "../tools/interactive-bash/tools"
 import type { V2PluginContext, V2ShellCreateEvent, V2ShellInfo, V2StorageDomain } from "./context-types"
 import { createPluginInput, getV2MonitorHost } from "./create-plugin-input"
 import { createFakePluginContext } from "./fake-plugin-context"
-import { quoteMonitorCommand } from "./native-monitor-host"
+import { NativeShellUnavailableError } from "../features/monitor/durable-host"
+import { quoteMonitorCommand, quoteNativeShellCommand } from "./native-monitor-host"
+import { toV2Tool } from "./tool-bridge"
 import { createSessionTracker } from "./session-tracker"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -300,8 +302,309 @@ describe("monitors in the process daemon", () => {
     const argv = tokenizeCommand(command, true)
     const result = Bun.spawnSync(["/bin/sh", "-c", quoteMonitorCommand(command)])
     expect(result.stdout.toString().split("\0").slice(0, -1)).toEqual(argv.slice(2))
+    const nativeResult = Bun.spawnSync(["/bin/sh", "-c", quoteNativeShellCommand(command)])
+    expect(nativeResult.stdout.toString().split("\0").slice(0, -1)).toEqual(argv.slice(2))
     expect(argv).toContain("one\ntwo")
     expect(argv).toContain("back\\slash")
     expect(argv).toContain("$HOME `id` $(id)")
+  })
+})
+
+describe("subagent monitor ownership via native background shell", () => {
+  function subagentWorld(options: { readonly includeShell?: boolean; readonly includeCancel?: boolean } = {}) {
+    const commands = new Map<string, Command>()
+    const sessions = new Map<string, { readonly parentID?: string }>([
+      ["lead", {}],
+      ["child", { parentID: "lead" }],
+    ])
+    const delivered: Array<{ readonly sessionID: string; readonly text: string; readonly resume?: boolean | null }> = []
+    const waiting = new Set<{ readonly sessionID: string; readonly text: string; readonly resolve: () => void }>()
+    const shellCalls: Array<{ readonly input: unknown; readonly sessionID: string }> = []
+    const cancelCalls: Array<{ readonly ids: string[]; readonly sessionID: string }> = []
+    let storage: V2StorageDomain | undefined
+
+    const makeV1ToolContext = async (sessionID: string) => {
+      let captured: unknown
+      const bridged = toV2Tool(
+        "probe",
+        {
+          description: "probe",
+          args: {},
+          execute: async (_args, ctx) => {
+            captured = ctx
+            return "ok"
+          },
+        },
+        { directory: "/work/monitors", worktree: "/work/monitors", warn: () => {} },
+      )
+      await bridged.execute(
+        {},
+        {
+          sessionID,
+          agent: "sisyphus-junior",
+          messageID: "msg_1",
+          id: "call_1",
+          signal: new AbortController().signal,
+          progress: async () => {},
+        },
+      )
+      return captured
+    }
+
+    const server = () => {
+      const fake = createFakePluginContext({ directory: "/work/monitors" })
+      storage ??= fake.context.storage
+      const hooks: Array<(event: V2ShellCreateEvent) => Promise<void> | void> = []
+      const find = async (id: string) => {
+        const command = commands.get(id)
+        if (!command) throw Object.assign(new Error("Shell command not found"), { _tag: "Shell.NotFoundError" })
+        return command
+      }
+      const deliver = async (input: { readonly sessionID: string; readonly text: string; readonly resume?: boolean | null }) => {
+        delivered.push(input)
+        for (const waiter of [...waiting]) {
+          if (waiter.sessionID === input.sessionID && input.text.includes(waiter.text)) waiter.resolve()
+        }
+      }
+      const registeredTools = [
+        ...(options.includeShell !== false
+          ? [
+              {
+                id: "shell",
+                name: "shell",
+                description: "shell",
+                input: {},
+                execute: async (rawInput: { command: string; background?: boolean; timeout?: number }, ctx: { sessionID: string }) => {
+                  shellCalls.push({ input: rawInput, sessionID: ctx.sessionID })
+                  const created: V2ShellCreateEvent = { command: rawInput.command, shell: "/user/shell", env: { HOST: "1" } }
+                  for (const hook of hooks) await hook(created)
+                  const info: V2ShellInfo = { id: `sh_${commands.size + 1}`, status: "running" }
+                  commands.set(info.id, { info, text: "", created, timeout: rawInput.timeout })
+                  return { metadata: { shellID: info.id, status: "running" }, output: { shellID: info.id } }
+                },
+              },
+            ]
+          : []),
+        ...(options.includeCancel !== false
+          ? [
+              {
+                id: "cancel",
+                name: "cancel",
+                description: "cancel",
+                input: {},
+                execute: async (rawInput: { ids: string[] }, ctx: { sessionID: string }) => {
+                  cancelCalls.push({ ids: rawInput.ids, sessionID: ctx.sessionID })
+                  for (const id of rawInput.ids) commands.delete(id)
+                  return { output: `Cancelled ${rawInput.ids.join(", ")}.` }
+                },
+              },
+            ]
+          : []),
+      ]
+      const context: V2PluginContext = {
+        ...fake.context,
+        storage,
+        tool: {
+          ...fake.context.tool,
+          list: async () => registeredTools,
+        },
+        session: {
+          ...fake.context.session,
+          prompt: deliver,
+          synthetic: deliver,
+          get: async ({ sessionID }) => {
+            const entry = sessions.get(sessionID)
+            if (!entry) throw Object.assign(new Error("Session not found"), { _tag: "Session.NotFoundError" })
+            const base = await fake.context.session.get({ sessionID })
+            return { ...base, ...(entry.parentID ? { parentID: entry.parentID } : {}) }
+          },
+        },
+        shell: {
+          hook: async (_name, callback) => {
+            hooks.push(callback)
+            return { dispose: async () => void hooks.splice(hooks.indexOf(callback), 1) }
+          },
+          create: async (input) => {
+            const created: V2ShellCreateEvent = { command: input.command, shell: "/user/shell", env: { HOST: "1" } }
+            for (const hook of hooks) await hook(created)
+            const info: V2ShellInfo = { id: `sh_${commands.size + 1}`, status: "running" }
+            commands.set(info.id, { info, text: "", created, timeout: input.timeout })
+            return { data: info }
+          },
+          get: async ({ id }) => ({ data: (await find(id)).info }),
+          output: async ({ id, cursor = 0 }) => {
+            const { text } = await find(id)
+            return { data: { output: text.slice(cursor), cursor: text.length, size: text.length } }
+          },
+          remove: async ({ id }) => {
+            commands.delete(id)
+          },
+        },
+      }
+      const input = createPluginInput(context, { tracker: createSessionTracker(), warn: () => {} })
+      const manager = new MonitorManager({
+        pluginContext: input,
+        durableHost: getV2MonitorHost(input),
+        nativeSteerDelivery: true,
+        config: { flush_interval_ms: 1 },
+        deps: {
+          getSessionParent: async (id) => sessions.get(id)?.parentID,
+          registerManagerForCleanup: () => {},
+          unregisterManagerForCleanup: () => {},
+        },
+      })
+      cleanups.push(() => manager.shutdown())
+      return { manager, storage }
+    }
+
+    return {
+      server,
+      makeV1ToolContext,
+      commands,
+      delivered,
+      shellCalls,
+      cancelCalls,
+      print: (id: string, line: string) => {
+        const command = commands.get(id)
+        if (command) command.text += `${line}\n`
+      },
+      exit: (id: string, status: Partial<V2ShellInfo>) => {
+        const command = commands.get(id)
+        if (command) command.info = { ...command.info, status: "exited", ...status }
+      },
+      noticed: (sessionID: string, text: string) => {
+        if (delivered.some((d) => d.sessionID === sessionID && d.text.includes(text))) return Promise.resolve()
+        return new Promise<void>((resolve) => waiting.add({ sessionID, text, resolve }))
+      },
+    }
+  }
+
+  it("wakes the subagent on a matching line via native background shell, cancels quietly on monitor_stop, and keeps parent access", async () => {
+    const w = subagentWorld()
+    const { manager } = w.server()
+    const childCtx = await w.makeV1ToolContext("child")
+
+    const record = await manager.start({
+      command: "bash -c 'echo TOKEN=42'",
+      matchPattern: "TOKEN=",
+      parentSessionId: "child",
+      toolContext: childCtx,
+    })
+
+    expect(record.parentSessionId).toBe("child")
+    expect(w.shellCalls).toHaveLength(1)
+    expect(w.shellCalls[0]).toMatchObject({
+      sessionID: "child",
+      input: { background: true, timeout: 1_800_000 },
+    })
+    expect(w.commands.get("sh_1")?.created.command).toBe("bash -c 'echo TOKEN=42'")
+    expect(manager.list("lead").map((m) => m.id)).toEqual([record.id])
+    expect(manager.list("child").map((m) => m.id)).toEqual([record.id])
+
+    w.print("sh_1", "noise line")
+    w.print("sh_1", "TOKEN=42")
+    await w.noticed("child", "TOKEN=42")
+    expect(w.delivered.filter((d) => d.sessionID === "lead")).toEqual([])
+    expect(w.delivered.find((d) => d.sessionID === "child")?.resume).not.toBe(false)
+
+    // Parent stops child's monitor -> quietly cancels the child's native job
+    const leadCtx = await w.makeV1ToolContext("lead")
+    await manager.stop(record.id, { toolContext: leadCtx })
+    expect(w.cancelCalls).toEqual([{ ids: ["sh_1"], sessionID: "child" }])
+    expect(w.commands.size).toBe(0)
+  })
+
+  it("does not emit a duplicate exit notice when a native-shell subagent monitor exits", async () => {
+    const w = subagentWorld()
+    const { manager } = w.server()
+    const childCtx = await w.makeV1ToolContext("child")
+
+    await manager.start({
+      command: "echo done",
+      matchPattern: "MATCH",
+      parentSessionId: "child",
+      toolContext: childCtx,
+    })
+
+    const exited = Promise.withResolvers<void>()
+    const monitorId = manager.list("child")[0]!.id
+    const off = manager.onVisibleChange(() => {
+      if (manager.get(monitorId)?.status === "exited") exited.resolve()
+    })
+    try {
+      w.exit("sh_1", { exit: 0 })
+      await exited.promise
+    } finally {
+      off()
+    }
+    // Host's ShellTool.notify owns the exit notice; OMO must not send a second empty exit notice or remove the shell.
+    expect(w.delivered).toEqual([])
+    expect(w.commands.has("sh_1")).toBe(true)
+  })
+
+  it("fails clearly when the shell tool is unavailable for a subagent instead of falling back to parent", async () => {
+    const w = subagentWorld({ includeShell: false })
+    const { manager } = w.server()
+    const childCtx = await w.makeV1ToolContext("child")
+
+    await expect(
+      manager.start({
+        command: "echo hi",
+        parentSessionId: "child",
+        toolContext: childCtx,
+      }),
+    ).rejects.toBeInstanceOf(NativeShellUnavailableError)
+    expect(w.commands.size).toBe(0)
+  })
+
+  it("preserves subagent ownership across restart and keeps delivering legacy parent-owned records to their stored owner", async () => {
+    const w = subagentWorld()
+    const first = w.server()
+    const childCtx = await w.makeV1ToolContext("child")
+
+    const subMonitor = await first.manager.start({
+      command: "watch ci",
+      matchPattern: "TOKEN=",
+      parentSessionId: "child",
+      toolContext: childCtx,
+    })
+
+    // Seed a legacy record from the previous version where parentSessionId was "lead" and initiatorSessionId was "child"
+    w.commands.set("sh_legacy", {
+      info: { id: "sh_legacy", status: "running" },
+      text: "",
+      created: { command: "exec -- 'watch' 'old'", shell: "/bin/sh", env: {} },
+    })
+    await first.storage?.set("monitor/%2Fwork%2Fmonitors/mon_legacy", {
+      id: "mon_legacy",
+      shellID: "sh_legacy",
+      command: "watch old",
+      label: "legacy",
+      mode: "idle",
+      matchPattern: "OLD=",
+      parentSessionId: "lead",
+      initiatorSessionId: "child",
+      startedAt: Date.now(),
+      maxRuntimeMs: 60_000,
+      deliveredSeq: 0,
+      batchSeq: 0,
+    })
+
+    await first.manager.shutdown()
+
+    const second = w.server()
+    await second.manager.whenLoaded()
+
+    // Parent still sees both; subagent sees both
+    expect(second.manager.list("lead").map((m) => m.id).sort()).toEqual([subMonitor.id, "mon_legacy"].sort())
+
+    // New subagent monitor wakes child after restart
+    w.print("sh_1", "TOKEN=after-restart")
+    await w.noticed("child", "TOKEN=after-restart")
+    expect(w.delivered.some((d) => d.sessionID === "lead" && d.text.includes("TOKEN=after-restart"))).toBe(false)
+
+    // Legacy record still delivers to its stored owner ("lead")
+    w.print("sh_legacy", "OLD=kept")
+    await w.noticed("lead", "OLD=kept")
   })
 })

@@ -1,5 +1,11 @@
 import type { log } from "../../shared"
-import { takeMonitorOwnership, type DurableMonitorHost, type MonitorOwner, type StoredMonitor } from "./durable-host"
+import {
+  takeMonitorOwnership,
+  type DurableMonitorDiscardOptions,
+  type DurableMonitorHost,
+  type MonitorOwner,
+  type StoredMonitor,
+} from "./durable-host"
 import type { MonitorSettlement } from "./output-injector-types"
 import type { MonitoredProcess } from "./process"
 import type { MonitorId } from "./types"
@@ -19,9 +25,17 @@ export class DurableMonitors {
   async start(
     monitor: Omit<StoredMonitor, "shellID" | "deliveredSeq" | "batchSeq" | "ended">,
     env: Readonly<Record<string, string>> | undefined,
+    options?: { readonly toolContext?: unknown },
   ): Promise<MonitoredProcess> {
-    const { id, command, maxRuntimeMs } = monitor
-    const shellID = await this.host.start({ id, command, env, maxRuntimeMs })
+    const { id, command, maxRuntimeMs, hostManagedExit } = monitor
+    const shellID = await this.host.start({
+      id,
+      command,
+      env,
+      maxRuntimeMs,
+      ...(hostManagedExit ? { useNativeShellJob: true } : {}),
+      ...(options?.toolContext !== undefined ? { toolContext: options.toolContext } : {}),
+    })
     const stored: StoredMonitor = { ...monitor, shellID, deliveredSeq: 0, batchSeq: 0 }
     try {
       await this.host.save(stored)
@@ -48,7 +62,11 @@ export class DurableMonitors {
   }
 
   settle(settled: MonitorSettlement): void {
-    if (settled.ended) return this.end(settled.monitorId)
+    if (settled.ended) {
+      const entry = this.entries.get(settled.monitorId)
+      void this.end(settled.monitorId, entry?.hostManagedExit ? { keepShell: true } : undefined)
+      return
+    }
     const entry = this.entries.get(settled.monitorId)
     if (!entry) return
     const next = {
@@ -61,12 +79,12 @@ export class DurableMonitors {
   }
 
   /** The session needs nothing more from this monitor. The record goes last, so an interrupted removal is repeated. */
-  end(id: MonitorId): void {
+  end(id: MonitorId, options?: DurableMonitorDiscardOptions): Promise<void> {
     const entry = this.entries.get(id)
-    if (!entry) return
+    if (!entry) return Promise.resolve()
     this.entries.delete(id)
-    void this.write({ ...entry, ended: true })
-      .then(() => this.host.discard(entry))
+    return this.write({ ...entry, ended: true })
+      .then(() => this.host.discard(entry, options))
       .catch((error) => this.logger("[monitor] Failed to remove a monitor process", { monitorId: id, error }))
   }
 

@@ -29,6 +29,8 @@ import type { MonitorRecord, OutputBatch } from "./types"
 interface MonitorStateFactoryInput {
   record: MonitorRecord
   initiatorSessionId: string
+  supervisorSessionId?: string
+  hostManagedExit?: true
   monitoredProcess: MonitoredProcess
   filter: MonitorFilter
   ring: MonitorRingBuffer
@@ -63,6 +65,8 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
   const state: InternalMonitorState = {
     record,
     initiatorSessionId,
+    ...(input.supervisorSessionId !== undefined ? { supervisorSessionId: input.supervisorSessionId } : {}),
+    ...(input.hostManagedExit ? { hostManagedExit: true as const } : {}),
     process: monitoredProcess,
     ring,
     batcher,
@@ -77,11 +81,13 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
       return
     }
 
+    const stillRunning = state.record.status === "running" || state.record.status === "starting"
     const outputBatch: OutputBatch = {
       ...batch,
       monitorId: state.record.id,
-      stillRunning: state.record.status === "running" || state.record.status === "starting",
+      stillRunning,
       ...(filter.explicitPattern && batch.lines.length > 0 ? { patternMatched: true } : {}),
+      ...(state.hostManagedExit && !stillRunning ? { suppressReply: true as const } : {}),
     }
     state.record.counters = state.ring.getCounters()
     state.injector.queueBatch(state.record, outputBatch, firstRetainedMatch)
@@ -94,7 +100,25 @@ export function observeProcessExit(
   state: InternalMonitorState,
   logger: typeof log,
   onTerminal: (parentSessionId: string) => void,
+  onHostManagedExit?: (monitorId: string) => void,
 ): void {
+  const flushAndFinish = (failureContext: string): void => {
+    state.batcher.flushNow({ allowEmpty: !state.hostManagedExit })
+    state.batcher.destroy()
+    const hasPending = (state.injector.getPendingBatches?.(state.record.id).length ?? 0) > 0
+    if (state.hostManagedExit && !hasPending) {
+      onHostManagedExit?.(state.record.id)
+    } else {
+      void state.injector.flushMonitor(state.record.id).catch((flushError) => {
+        logger(failureContext, {
+          monitorId: state.record.id,
+          error: flushError,
+        })
+      })
+    }
+    onTerminal(state.record.parentSessionId)
+  }
+
   void state.process.exited
     .then((result) => {
       if (state.record.status === "stopped") {
@@ -114,15 +138,7 @@ export function observeProcessExit(
         state.record.maxRuntimeMs = result.maxRuntimeMs
       }
       state.record.counters = state.ring.getCounters()
-      state.batcher.flushNow({ allowEmpty: true })
-      state.batcher.destroy()
-      void state.injector.flushMonitor(state.record.id).catch((flushError) => {
-        logger("[monitor] Failed to flush monitor output after process exit", {
-          monitorId: state.record.id,
-          error: flushError,
-        })
-      })
-      onTerminal(state.record.parentSessionId)
+      flushAndFinish("[monitor] Failed to flush monitor output after process exit")
     })
     .catch((error) => {
       if (state.record.status === "stopped") {
@@ -131,16 +147,8 @@ export function observeProcessExit(
 
       state.pipeline.stop()
       state.record.status = "failed"
-      state.batcher.flushNow({ allowEmpty: true })
-      state.batcher.destroy()
-      void state.injector.flushMonitor(state.record.id).catch((flushError) => {
-        logger("[monitor] Failed to flush monitor output after process failure", {
-          monitorId: state.record.id,
-          error: flushError,
-        })
-      })
       logger("[monitor] monitored process failed", { monitorId: state.record.id, error })
-      onTerminal(state.record.parentSessionId)
+      flushAndFinish("[monitor] Failed to flush monitor output after process failure")
     })
 }
 

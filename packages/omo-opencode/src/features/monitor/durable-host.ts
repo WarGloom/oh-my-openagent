@@ -11,6 +11,10 @@ export interface StoredMonitor {
   readonly matchPattern?: string
   readonly parentSessionId: string
   readonly initiatorSessionId: string
+  /** Direct parent of a subagent-owned monitor; keeps parent visibility and stop access across restarts. */
+  readonly supervisorSessionId?: string
+  /** True when the monitor runs as a native background shell job whose exit/holding/restart are owned by the host. */
+  readonly hostManagedExit?: true
   readonly startedAt: number
   readonly maxRuntimeMs: number
   /** Matching lines up to this sequence number are settled: the session has them, or read them with monitor_output. */
@@ -25,6 +29,16 @@ export type DurableMonitorSource = Omit<MonitoredProcess, "kill"> & {
   readonly detach: () => void
 }
 
+export class NativeShellUnavailableError extends Error {
+  readonly name = "NativeShellUnavailableError"
+}
+
+export interface DurableMonitorDiscardOptions {
+  /** Keep the underlying host shell intact (used when the host itself owns exit notification and shell release). */
+  readonly keepShell?: boolean
+  readonly toolContext?: unknown
+}
+
 /** Runs monitor processes outside this server process, so that a planned restart does not end them. */
 export interface DurableMonitorHost {
   readonly directory: string
@@ -33,12 +47,14 @@ export interface DurableMonitorHost {
     readonly command: string
     readonly env?: Readonly<Record<string, string>>
     readonly maxRuntimeMs: number
+    readonly useNativeShellJob?: boolean
+    readonly toolContext?: unknown
   }) => Promise<string>
   readonly attach: (monitor: Pick<StoredMonitor, "id" | "shellID" | "maxRuntimeMs">) => DurableMonitorSource
   readonly load: () => Promise<StoredMonitor[]>
   readonly save: (monitor: StoredMonitor) => Promise<void>
-  /** Ends the process if it still runs, then forgets it and its record. */
-  readonly discard: (monitor: StoredMonitor) => Promise<void>
+  /** Ends the process if it still runs (unless keepShell is set), then forgets it and its record. */
+  readonly discard: (monitor: StoredMonitor, options?: DurableMonitorDiscardOptions) => Promise<void>
   readonly sessionExists: (sessionID: string) => Promise<boolean>
   readonly close: () => Promise<void>
 }

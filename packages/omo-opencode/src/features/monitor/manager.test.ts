@@ -402,14 +402,14 @@ describe("MonitorManager", () => {
   })
 
   describe("#given a monitor started by a child session", () => {
-    test("#when parent and child access it #then the parent owns delivery and capacity while the child keeps private access", async () => {
+    test("#when parent and child access it #then the child owns delivery and capacity while the direct parent keeps visibility", async () => {
       // given
       const sessionParents = new Map([
         ["child", "parent"],
         ["sibling", "parent"],
       ])
       const { manager, spawnCalls } = createManagerHarness({
-        maxMonitorsPerSession: 2,
+        maxMonitorsPerSession: 1,
         getSessionParent: async (sessionId) => sessionParents.get(sessionId),
       })
       subagentSessions.add("child")
@@ -421,22 +421,26 @@ describe("MonitorManager", () => {
       const visibleToParent = manager.list("parent")
       const visibleToChild = manager.list("child")
       const visibleToSibling = manager.list("sibling")
-      manager.handleEvent({ type: "session.idle", sessionId: "parent" })
-      await drainMicrotasks()
-      const parentCapacity = manager.start({ command: "parent-capacity", parentSessionId: "parent" })
-      await expect(parentCapacity).rejects.toMatchObject({
+      const childSecond = manager.start({ command: "child-second", parentSessionId: "child" })
+      await expect(childSecond).rejects.toMatchObject({
         name: "MonitorCapacityError",
-        activeCount: 2,
-        limit: 2,
+        activeCount: 1,
+        limit: 1,
       } satisfies Partial<MonitorCapacityError>)
+      const parentOwn = await startMonitor(manager, "parent-own", "parent")
 
       // then
+      expect(childRecord.parentSessionId).toBe("child")
+      expect(siblingRecord.parentSessionId).toBe("sibling")
       expect(visibleToParent.map((monitor) => monitor.id)).toEqual([childRecord.id, siblingRecord.id])
       expect(visibleToChild.map((monitor) => monitor.id)).toEqual([childRecord.id])
       expect(visibleToSibling.map((monitor) => monitor.id)).toEqual([siblingRecord.id])
       expect(manager.list("other")).toEqual([])
-      expect(manager.getActiveMonitorCounts().get("parent")).toBe(2)
-      expect(spawnCalls).toEqual(["child-command", "sibling-command"])
+      expect(manager.getActiveMonitorCounts().get("child")).toBe(1)
+      expect(manager.getActiveMonitorCounts().get("sibling")).toBe(1)
+      expect(manager.getActiveMonitorCounts().get("parent")).toBe(1)
+      expect(parentOwn.parentSessionId).toBe("parent")
+      expect(spawnCalls).toEqual(["child-command", "sibling-command", "parent-own"])
     })
   })
 
