@@ -42,6 +42,8 @@ export interface DurableMonitorHost {
   }) => Promise<string>
   readonly canTrackSession?: () => boolean
   readonly track?: (monitor: Pick<StoredMonitor, "shellID" | "parentSessionId" | "label">) => Promise<void>
+  /** True when a tracked host shell was externally stopped or removed (killed or missing). */
+  readonly isExternallyCancelled?: (monitor: Pick<StoredMonitor, "shellID">) => Promise<boolean>
   readonly attach: (monitor: Pick<StoredMonitor, "id" | "shellID" | "maxRuntimeMs">) => DurableMonitorSource
   readonly load: () => Promise<StoredMonitor[]>
   readonly save: (monitor: StoredMonitor) => Promise<void>

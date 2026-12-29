@@ -1,4 +1,5 @@
 import { log } from "../../shared"
+import { isInternalPromptFenced } from "../../shared/prompt-async-gate"
 import { isSessionActive, settleAfterSessionIdle } from "../../shared/session-idle-settle"
 import { dispatchMonitorDelivery } from "./output-injector-dispatch"
 import { isUserMessageInProgress, latestAssistantTurnBlocksMonitorOutput } from "./output-injector-session-inspect"
@@ -95,7 +96,12 @@ export class MonitorOutputInjector {
   }
 
   private async flushOnce(sessionID: string): Promise<void> {
-    if (this.pendingFor(sessionID).length === 0) return
+    const sessionPending = this.pendingFor(sessionID)
+    if (sessionPending.length === 0) return
+    if (isInternalPromptFenced(sessionID)) {
+      this.suppressMonitors(sessionPending.map(({ record }) => record.id))
+      return
+    }
     let active = await isSessionActive(this.deps.client, sessionID)
     if (!active) {
       await (this.deps.settleAfterSessionIdle ?? settleAfterSessionIdle)()
@@ -126,28 +132,36 @@ export class MonitorOutputInjector {
 
     const eligible = this.pendingFor(sessionID).filter((pending) => !active || this.canForce(pending))
     const notices: MonitorNotice[] = []
+    const suppressedIds: string[] = []
     for (const pending of eligible) {
+      if (this.deps.isMonitorSuppressed && (await this.deps.isMonitorSuppressed(pending.record.id))) {
+        suppressedIds.push(pending.record.id)
+        continue
+      }
       const notice = this.selectNotice(pending, eligible.length > 1)
       if (!notice) continue
       if (notice.batch.lines.length > 0 || notice.shouldReply) notices.push(notice)
       else this.commit(notice)
     }
+    if (suppressedIds.length > 0) this.suppressMonitors(suppressedIds)
     notices.sort((left, right) => left.order - right.order || left.batch.monitorId.localeCompare(right.batch.monitorId))
     if (notices.length === 0) {
-      this.retry(sessionID)
+      if (this.pendingFor(sessionID).length > 0) this.retry(sessionID)
       return
     }
 
     for (const { originals } of notices) for (const { batch } of originals) this.inFlightBatches.add(batch)
     try {
-      const retryMs = await dispatchMonitorDelivery(this.deps,
+      const outcome = await dispatchMonitorDelivery(this.deps,
         { sessionID, notices, forceActiveDispatch: active, dispatchedAt: this.now() },
         () => notices.every((notice) => this.isCurrent(notice)),
       )
-      if (retryMs === undefined) {
+      if (outcome === "drop") {
+        this.suppressMonitors(notices.map(({ record }) => record.id))
+      } else if (outcome === undefined) {
         for (const notice of notices) this.commit(notice)
         if (active) this.retry(sessionID)
-      } else this.retry(sessionID, retryMs)
+      } else this.retry(sessionID, outcome)
     } finally {
       for (const { originals } of notices) for (const { batch } of originals) this.inFlightBatches.delete(batch)
     }
@@ -223,6 +237,14 @@ export class MonitorOutputInjector {
   /** Resolves when no delivery is on its way, so that every settled one has been reported. */
   async whenIdle(): Promise<void> {
     await Promise.allSettled(this.inFlightFlushes.values())
+  }
+
+  private suppressMonitors(monitorIds: readonly string[]): void {
+    for (const monitorId of monitorIds) {
+      this.pending.delete(monitorId)
+      this.deliveredThrough.delete(monitorId)
+      this.deps.onMonitorSuppressed?.(monitorId)
+    }
   }
 
   private pendingFor(sessionID: string): PendingMonitorOutput[] {

@@ -31,6 +31,8 @@ export interface InternalMonitorState {
   record: MonitorRecord
   initiatorSessionId: string
   supervisorSessionId?: string
+  /** True for child-owned monitors tracked on a durable host; lost/killed shells suppress deliveries quietly. */
+  trackedChild?: true
   process: MonitoredProcess
   ring: MonitorRingBuffer
   batcher: MonitorBatcher

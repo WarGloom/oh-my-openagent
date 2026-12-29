@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test"
+import { clearInternalPromptFencesForTesting } from "@oh-my-opencode/utils/prompt-async-gate/session-stop-fence"
+import { fenceInternalPrompts } from "../shared/prompt-async-gate"
 import { MonitorTrackingUnavailableError } from "../features/monitor/durable-host"
 import { MonitorCapacityError, MonitorManager } from "../features/monitor/manager"
 import { tokenizeCommand } from "../tools/interactive-bash/tools"
@@ -323,7 +325,7 @@ describe("subagent monitor tracking via ctx.shell.track", () => {
     const removedWaiters = new Set<{ readonly id: string; readonly resolve: () => void }>()
     let storage: V2StorageDomain | undefined
 
-    const server = () => {
+    const server = (serverOpts: { readonly failTrack?: boolean; readonly isActive?: () => boolean; readonly onPrompt?: (input: { readonly sessionID: string; readonly text: string }) => Promise<void> } = {}) => {
       const fake = createFakePluginContext({ directory: "/work/monitors" })
       if (!storage) {
         const baseStorage = fake.context.storage!
@@ -346,6 +348,7 @@ describe("subagent monitor tracking via ctx.shell.track", () => {
         return command
       }
       const deliver = async (input: { readonly sessionID: string; readonly text: string; readonly resume?: boolean | null }) => {
+        if (serverOpts.onPrompt) await serverOpts.onPrompt(input)
         events.push(`deliver:${input.sessionID}`)
         delivered.push(input)
         for (const waiter of [...waiting]) {
@@ -356,7 +359,7 @@ describe("subagent monitor tracking via ctx.shell.track", () => {
         options.withTrack !== false
           ? async (input: { readonly id: string; readonly sessionID: string; readonly label: string }) => {
               events.push(`track:${input.id}:${input.sessionID}`)
-              if (options.failTrack) throw new Error("track rejected")
+              if (options.failTrack || serverOpts.failTrack) throw new Error("track rejected")
               tracked.push(input)
             }
           : undefined
@@ -403,7 +406,15 @@ describe("subagent monitor tracking via ctx.shell.track", () => {
           ...(trackFn ? { track: trackFn } : {}),
         },
       }
-      const input = createPluginInput(context, { tracker: createSessionTracker(), warn: () => {} })
+      const tracker = createSessionTracker()
+      const input = createPluginInput(context, { tracker, warn: () => {} })
+      if (serverOpts.isActive) {
+        const origStatus = input.client.session.status.bind(input.client.session)
+        input.client.session.status = async () => {
+          if (serverOpts.isActive!()) return { data: { child: { type: "busy" } } }
+          return origStatus()
+        }
+      }
       const manager = new MonitorManager({
         pluginContext: input,
         durableHost: getV2MonitorHost(input),
@@ -509,20 +520,130 @@ describe("subagent monitor tracking via ctx.shell.track", () => {
     expect(w.delivered.filter((d) => d.sessionID === "lead")).toEqual([])
   })
 
-  it("releases hold via shell.remove on stop and on lost shell", async () => {
+  it("suppresses deliveries and quietly discards on external cancel (killed or lost) while preserving timeout", async () => {
     const w = trackedWorld()
     const { manager } = w.server()
     const m1 = await manager.start({ command: "watch 1", label: "w1", parentSessionId: "child" })
     await manager.stop(m1.id)
     expect(w.removedIds).toContain("sh_1")
 
+    // Externally removed shell (Shell.NotFoundError): quiet discard, zero child wake
     const m2 = await manager.start({ command: "watch 2", label: "w2", matchPattern: "NEVER", parentSessionId: "child" })
-    // Simulate a lost shell (daemon lost it -> shell.get throws Shell.NotFoundError)
     w.commands.delete("sh_2")
-    await w.noticed("child", "terminationReason=lost")
     await w.removed("sh_2")
-    expect(w.removedIds).toContain("sh_2")
+    expect(w.delivered).toEqual([])
+    expect(manager.get(m2.id)?.status).toBe("stopped")
     expect(manager.get(m2.id)?.terminationReason).toBe("lost")
+
+    // Externally killed shell (status: "killed"): quiet discard, zero child wake
+    const m3 = await manager.start({ command: "watch 3", label: "w3", matchPattern: "NEVER", parentSessionId: "child" })
+    w.exit("sh_3", { status: "killed" })
+    await w.removed("sh_3")
+    expect(w.delivered).toEqual([])
+    expect(manager.get(m3.id)?.status).toBe("stopped")
+
+    // Real timeout still wakes child and then releases hold via shell.remove
+    await manager.start({ command: "watch 4", label: "w4", matchPattern: "NEVER", parentSessionId: "child" })
+    w.exit("sh_4", { status: "timeout" })
+    await w.noticed("child", "terminationReason=timeout")
+    await w.removed("sh_4")
+    expect(w.delivered.some((d) => d.sessionID === "child" && d.text.includes("terminationReason=timeout"))).toBe(true)
+  })
+
+  it("suppresses already-queued matches when a tracked child shell is externally cancelled before flush", async () => {
+    const w = trackedWorld()
+    let childActive = true
+    const { manager } = w.server({ isActive: () => childActive })
+    const record = await manager.start({
+      command: "watch ci",
+      label: "ci-watch",
+      matchPattern: "TOKEN=",
+      parentSessionId: "child",
+    })
+
+    // Emit a matching line while the child is active so the batch is queued in the injector
+    w.print("sh_1", "TOKEN=should-not-wake")
+    const ingested = Promise.withResolvers<void>()
+    const check = setInterval(() => {
+      if (manager.getOutput(record.id, { stream: "matched" }).lines.length > 0) ingested.resolve()
+    }, 5)
+    try {
+      await ingested.promise
+    } finally {
+      clearInterval(check)
+    }
+
+    // Externally cancel the shell before the child goes idle / flushes
+    w.exit("sh_1", { status: "killed" })
+    childActive = false
+    manager.handleEvent({ type: "session.idle", sessionId: "child" })
+    await w.removed("sh_1")
+
+    expect(w.delivered).toEqual([])
+    expect(manager.get(record.id)?.status).toBe("stopped")
+  })
+
+  it("discards a child monitor on takeover without following when re-track fails", async () => {
+    const w = trackedWorld()
+    const first = w.server()
+    await first.manager.start({
+      command: "watch ci",
+      label: "ci-watch",
+      matchPattern: "TOKEN=",
+      parentSessionId: "child",
+    })
+    await first.manager.shutdown()
+
+    // Restart with track rejecting (expired claim / cancelled child)
+    const second = w.server({ failTrack: true })
+    await second.manager.whenLoaded()
+    await w.removed("sh_1")
+
+    expect(second.manager.list("child")).toEqual([])
+    expect(second.manager.list("lead")).toEqual([])
+    w.print("sh_1", "TOKEN=after-failed-retrack")
+    expect(w.delivered).toEqual([])
+  })
+
+  it("stops retrying deliveries when a tracked child session is fenced or closed", async () => {
+    // 1. Fenced via prompt-async-gate fenceInternalPrompts
+    const wFenced = trackedWorld()
+    const { manager: mFenced } = wFenced.server()
+    const rFenced = await mFenced.start({
+      command: "watch fenced",
+      label: "fenced-watch",
+      matchPattern: "TOKEN=",
+      parentSessionId: "child",
+    })
+    await fenceInternalPrompts("child")
+    try {
+      wFenced.print("sh_1", "TOKEN=fenced-1")
+      await wFenced.removed("sh_1")
+      expect(wFenced.delivered).toEqual([])
+      expect(mFenced.get(rFenced.id)?.status).toBe("stopped")
+    } finally {
+      clearInternalPromptFencesForTesting()
+    }
+
+    // 2. Host rejects prompt with Session.ClosedError
+    let promptAttempts = 0
+    const wClosed = trackedWorld()
+    const { manager: mClosed } = wClosed.server({
+      onPrompt: async () => {
+        promptAttempts += 1
+        throw Object.assign(new Error("Session is closed and read-only: child"), { _tag: "Session.ClosedError" })
+      },
+    })
+    const rClosed = await mClosed.start({
+      command: "watch closed",
+      label: "closed-watch",
+      matchPattern: "TOKEN=",
+      parentSessionId: "child",
+    })
+    wClosed.print("sh_1", "TOKEN=closed-1")
+    await wClosed.removed("sh_1")
+    expect(promptAttempts).toBe(1)
+    expect(mClosed.get(rClosed.id)?.status).toBe("stopped")
   })
 
   it("fails closed without spawning when track capability is absent and cleans up when track fails", async () => {

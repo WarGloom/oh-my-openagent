@@ -187,14 +187,23 @@ export class MonitorManager implements MonitorManagerContract {
 
     const scheduleFlush = (monitorId: string, delayMs: number, operation: () => Promise<void>) =>
       this.scheduleFlush(monitorId, delayMs, operation)
+    const trackedChild = this.durable !== undefined && input.supervisorSessionId !== undefined ? (true as const) : undefined
     const injector = this.options.deps?.createInjector?.(record, scheduleFlush) ??
-      (this.defaultInjector ??= createMonitorInjector({ ...this.options, config: this.config }, scheduleFlush, (settled) =>
-        this.durable?.settle(settled),
+      (this.defaultInjector ??= createMonitorInjector(
+        { ...this.options, config: this.config },
+        scheduleFlush,
+        (settled) => this.durable?.settle(settled),
+        {
+          isMonitorSuppressed: (monitorId) =>
+            this.durable?.isExternallyCancelled(monitorId) ?? Promise.resolve(false),
+          onMonitorSuppressed: (monitorId) => this.suppressTrackedChildMonitor(monitorId),
+        },
       ))
     const state = createMonitorState({
       record,
       initiatorSessionId: input.initiatorSessionId,
       supervisorSessionId: input.supervisorSessionId,
+      trackedChild,
       monitoredProcess: input.process,
       filter: input.filter,
       ring,
@@ -206,10 +215,20 @@ export class MonitorManager implements MonitorManagerContract {
     })
 
     this.addMonitor(state)
-    observeProcessExit(state, this.logger, (terminalState) => {
-      this.enforceTerminalRetention(terminalState.record.parentSessionId)
-      this.notifyStateVisibleChange(terminalState)
-    })
+    observeProcessExit(
+      state,
+      this.logger,
+      (terminalState) => {
+        this.enforceTerminalRetention(terminalState.record.parentSessionId)
+        this.notifyStateVisibleChange(terminalState)
+      },
+      (cancelledState) => {
+        this.clearScheduledFlush(cancelledState.record.id)
+        void this.durable?.end(cancelledState.record.id)
+        this.enforceTerminalRetention(cancelledState.record.parentSessionId)
+        this.notifyStateVisibleChange(cancelledState)
+      },
+    )
     return { ...record }
   }
 
@@ -421,6 +440,21 @@ export class MonitorManager implements MonitorManagerContract {
 
     this.scheduler.clearTimer(timer)
     this.scheduledFlushTimers.delete(monitorId)
+  }
+
+  private suppressTrackedChildMonitor(id: MonitorId): void {
+    const state = this.monitors.get(id)
+    if (!state || !state.trackedChild || state.stopped) return
+    state.stopped = true
+    state.record.status = "stopped"
+    this.clearScheduledFlush(id)
+    state.injector.discardMonitor?.(id)
+    state.batcher.destroy()
+    state.pipeline.stop()
+    state.process.detach?.()
+    void this.durable?.end(id)
+    this.enforceTerminalRetention(state.record.parentSessionId)
+    this.notifyStateVisibleChange(state)
   }
 
   private notifyStateVisibleChange(state: InternalMonitorState): void {

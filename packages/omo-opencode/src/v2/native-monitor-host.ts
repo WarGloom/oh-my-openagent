@@ -105,6 +105,16 @@ class NativeMonitorHost implements DurableMonitorHost {
     })
   }
 
+  async isExternallyCancelled(monitor: Pick<StoredMonitor, "shellID">): Promise<boolean> {
+    try {
+      const { data } = await this.shell.get({ id: monitor.shellID }, { signal: this.closed.signal })
+      return data.status === "killed"
+    } catch (error) {
+      if (isShellNotFound(error)) return true
+      return false
+    }
+  }
+
   attach(monitor: Pick<StoredMonitor, "shellID" | "maxRuntimeMs">) {
     return followShell(this.shell, monitor.shellID, monitor.maxRuntimeMs)
   }

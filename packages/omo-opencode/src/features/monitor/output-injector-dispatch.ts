@@ -4,7 +4,11 @@ import {
   log,
   withInternalNoReplyMarker,
 } from "../../shared"
-import { dispatchInternalPrompt, isInternalPromptDispatchAccepted } from "../../shared/prompt-async-gate"
+import {
+  dispatchInternalPrompt,
+  isInternalPromptDispatchAccepted,
+  isInternalPromptFenced,
+} from "../../shared/prompt-async-gate"
 import { getLiveParentPromptSelection } from "../../shared/session-model-state"
 import { formatMonitorBatch } from "./envelope"
 import { hasAcceptedMessageAfterDispatchedMonitorOutput } from "./output-injector-session-inspect"
@@ -12,11 +16,32 @@ import type { MonitorDelivery, MonitorOutputInjectorDeps } from "./output-inject
 
 const SAME_SOURCE_RETRY_MS = 2_000
 
+function isClosedOrMissingSessionError(error: unknown): boolean {
+  if (typeof error === "object" && error !== null) {
+    if ("_tag" in error && (error._tag === "Session.ClosedError" || error._tag === "Session.NotFoundError")) {
+      return true
+    }
+    if ("name" in error && (error.name === "Session.ClosedError" || error.name === "NotFoundError")) {
+      return true
+    }
+    if ("data" in error && typeof error.data === "object" && error.data !== null && "message" in error.data) {
+      return isClosedOrMissingSessionError(error.data.message)
+    }
+  }
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : ""
+  return (
+    message.includes("Session is closed and read-only") ||
+    message.includes("Session.ClosedError") ||
+    message.includes("Session.NotFoundError") ||
+    message.includes("Session not found")
+  )
+}
+
 export async function dispatchMonitorDelivery(
   deps: MonitorOutputInjectorDeps,
   delivery: MonitorDelivery,
   shouldDispatch: () => boolean,
-): Promise<number | undefined> {
+): Promise<number | "drop" | undefined> {
   const { sessionID, notices, forceActiveDispatch } = delivery
   const source = notices.map(({ batch }) => `monitor-output:${batch.monitorId}:batch-${batch.batchSeq}`).join("+")
   const shouldReply = notices.some((notice) => notice.shouldReply)
@@ -58,6 +83,22 @@ export async function dispatchMonitorDelivery(
       }
       throw result.error
     }
+    if (
+      result.status === "dispatched" &&
+      typeof result.response === "object" &&
+      result.response !== null &&
+      "error" in result.response &&
+      isClosedOrMissingSessionError(result.response.error)
+    ) {
+      logDelivery("[monitor] Dropped deferred monitor output because session is closed or missing:", {
+        error: result.response.error,
+      })
+      return "drop"
+    }
+    if (result.status === "cancelled" && isInternalPromptFenced(sessionID)) {
+      logDelivery("[monitor] Dropped deferred monitor output because session is fenced:")
+      return "drop"
+    }
     if (result.status === "reserved" && result.reservedBy === source) return SAME_SOURCE_RETRY_MS
     if (!isInternalPromptDispatchAccepted(result)) {
       logDelivery("[monitor] Deferred output injection skipped by promptAsync gate:", { status: result.status })
@@ -65,6 +106,10 @@ export async function dispatchMonitorDelivery(
     }
     logDelivery("[monitor] Sent deferred monitor output:", { shouldReply, forceActiveDispatch })
   } catch (error) {
+    if (isInternalPromptFenced(sessionID) || isClosedOrMissingSessionError(error)) {
+      logDelivery("[monitor] Dropped deferred monitor output because session is closed or fenced:", { error })
+      return "drop"
+    }
     logDelivery("[monitor] Failed to send deferred monitor output:", { error })
     return deps.pendingRetryMs
   }

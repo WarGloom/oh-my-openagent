@@ -30,6 +30,7 @@ interface MonitorStateFactoryInput {
   record: MonitorRecord
   initiatorSessionId: string
   supervisorSessionId?: string
+  trackedChild?: true
   monitoredProcess: MonitoredProcess
   filter: MonitorFilter
   ring: MonitorRingBuffer
@@ -65,6 +66,7 @@ export function createMonitorState(input: MonitorStateFactoryInput): InternalMon
     record,
     initiatorSessionId,
     ...(input.supervisorSessionId !== undefined ? { supervisorSessionId: input.supervisorSessionId } : {}),
+    ...(input.trackedChild ? { trackedChild: true as const } : {}),
     process: monitoredProcess,
     ring,
     batcher,
@@ -96,14 +98,26 @@ export function observeProcessExit(
   state: InternalMonitorState,
   logger: typeof log,
   onTerminal: (state: InternalMonitorState) => void,
+  onQuietCancel?: (state: InternalMonitorState) => void,
 ): void {
   void state.process.exited
     .then((result) => {
-      if (state.record.status === "stopped") {
+      if (state.stopped || state.record.status === "stopped") {
         return
       }
 
       state.pipeline.stop()
+      if (state.trackedChild && result.terminationReason === "lost") {
+        state.stopped = true
+        state.record.status = "stopped"
+        state.record.terminationReason = "lost"
+        state.record.counters = state.ring.getCounters()
+        state.batcher.destroy()
+        state.injector.discardMonitor?.(state.record.id)
+        onQuietCancel?.(state)
+        return
+      }
+
       state.record.status = result.terminationReason === "lost" ? "failed" : "exited"
       if (result.code !== null) {
         state.record.exitCode = result.code
@@ -169,6 +183,10 @@ export function createMonitorInjector(
   },
   scheduleFlush: (monitorId: string, delayMs: number, operation: () => Promise<void>) => void,
   onSettled: (settled: MonitorSettlement) => void,
+  suppression?: {
+    readonly isMonitorSuppressed?: (monitorId: string) => Promise<boolean>
+    readonly onMonitorSuppressed?: (monitorId: string) => void
+  },
 ): MonitorInjector {
   const { pluginContext } = options
 
@@ -184,5 +202,7 @@ export function createMonitorInjector(
     ...(options.nativeSteerDelivery === true ? { nativeSteerDelivery: true } : {}),
     scheduleFlush,
     onSettled,
+    ...(suppression?.isMonitorSuppressed ? { isMonitorSuppressed: suppression.isMonitorSuppressed } : {}),
+    ...(suppression?.onMonitorSuppressed ? { onMonitorSuppressed: suppression.onMonitorSuppressed } : {}),
   })
 }

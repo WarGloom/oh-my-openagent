@@ -35,6 +35,10 @@ export type MonitorOutputInjectorDeps = {
   ) => Promise<InternalPromptDispatchResult>
   /** Everything up to `through` is settled for the session; `ended` when that includes the end of the monitor. */
   readonly onSettled?: (settled: MonitorSettlement) => void
+  /** Returns true when a monitor should be silently suppressed before delivery (e.g., externally cancelled child shell). */
+  readonly isMonitorSuppressed?: (monitorId: string) => Promise<boolean>
+  /** Called when pending monitor output is permanently dropped (external cancel or fenced/closed session). */
+  readonly onMonitorSuppressed?: (monitorId: string) => void
   readonly now?: () => number
   readonly settleAfterSessionIdle?: () => Promise<void>
   readonly scheduleFlush?: (monitorId: string, delayMs: number, operation: () => Promise<void>) => void

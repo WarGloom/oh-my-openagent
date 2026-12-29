@@ -26,6 +26,14 @@ export class DurableMonitors {
     return this.host.canTrackSession?.() === true && this.host.track !== undefined
   }
 
+  isExternallyCancelled(id: MonitorId): Promise<boolean> {
+    const entry = this.entries.get(id)
+    if (!entry || entry.supervisorSessionId === undefined || !this.host.isExternallyCancelled) {
+      return Promise.resolve(false)
+    }
+    return this.host.isExternallyCancelled(entry)
+  }
+
   async start(
     monitor: Omit<StoredMonitor, "shellID" | "deliveredSeq" | "batchSeq" | "ended">,
     env: Readonly<Record<string, string>> | undefined,
@@ -61,10 +69,24 @@ export class DurableMonitors {
       if (stored.ended || !(await this.sessionExists(stored))) {
         void this.end(stored.id)
       } else {
-        if (stored.supervisorSessionId !== undefined && this.host.track) {
-          await this.host.track(stored).catch((error) => {
-            this.logger("[monitor] Failed to re-track restored subagent monitor", { monitorId: stored.id, error })
-          })
+        if (stored.supervisorSessionId !== undefined) {
+          if (!this.canTrackSession()) {
+            this.logger("[monitor] Discarding restored subagent monitor without host tracking capability", {
+              monitorId: stored.id,
+            })
+            void this.end(stored.id)
+            continue
+          }
+          try {
+            await this.host.track!(stored)
+          } catch (error) {
+            this.logger("[monitor] Failed to re-track restored subagent monitor; discarding", {
+              monitorId: stored.id,
+              error,
+            })
+            void this.end(stored.id)
+            continue
+          }
         }
         restored.push({ stored, process: this.follow(stored) })
       }
