@@ -4,10 +4,9 @@ import type { OhMyOpenCodeConfig } from "../../config/schema/oh-my-opencode-conf
 import { checkMonitorCommandPermission, type BashPermissionAskInput } from "../../features/monitor/permission"
 import { createMonitorFilter } from "../../features/monitor/filter"
 import { MonitorCapacityError } from "../../features/monitor"
-import { NativeShellUnavailableError } from "../../features/monitor/durable-host"
+import { MonitorTrackingUnavailableError } from "../../features/monitor/durable-host"
 import type { MonitorManager, MonitorMode, MonitorStartArgs } from "../../features/monitor/types"
 import type { PluginContext } from "../../plugin/types"
-import { isHostDeclinedError, StepEndingPermissionError } from "../../shared/step-ending-permission-error"
 import { UnsupportedShellOperatorError } from "../interactive-bash/tools"
 
 type MonitorToolContext = {
@@ -105,20 +104,13 @@ export function createMonitorStart(
       const ctx = toolContext as MonitorToolContext
       const monitorConfig = getMonitorConfig(pluginConfig)
 
-      if (monitorConfig.enabled === false) {
-        return "[ERROR] monitor_start denied: monitor feature disabled"
-      }
+      const permission = await checkMonitorCommandPermission(args.command, {
+        config: monitorConfig,
+        ...(ctx.ask ? { bashPermissionAsk: ctx.ask } : {}),
+      })
 
-      const usesNativeShell = (await manager.usesNativeShellPermission?.(ctx.sessionID)) === true
-      if (!usesNativeShell) {
-        const permission = await checkMonitorCommandPermission(args.command, {
-          config: monitorConfig,
-          ...(ctx.ask ? { bashPermissionAsk: ctx.ask } : {}),
-        })
-
-        if (!permission.allowed) {
-          return `[ERROR] monitor_start denied: ${permission.reason}`
-        }
+      if (!permission.allowed) {
+        return `[ERROR] monitor_start denied: ${permission.reason}`
       }
 
       const filterResult = createMonitorFilter(args.match_pattern, {
@@ -139,7 +131,6 @@ export function createMonitorStart(
           matchPattern: args.match_pattern,
           parentSessionId: ctx.sessionID,
           parentMessageId: ctx.messageID,
-          ...(usesNativeShell ? { toolContext } : {}),
         })
 
         return formatStartResult({
@@ -151,20 +142,14 @@ export function createMonitorStart(
           note: effectiveMode.note,
         })
       } catch (error) {
-        if (error instanceof StepEndingPermissionError || isHostDeclinedError(error)) {
-          throw error
-        }
         if (error instanceof UnsupportedShellOperatorError) {
           return `[ERROR] monitor_start: ${error.message}`
         }
-        if (error instanceof NativeShellUnavailableError) {
+        if (error instanceof MonitorTrackingUnavailableError) {
           return `[ERROR] monitor_start failed: ${error.message}`
         }
         if (error instanceof MonitorCapacityError) {
           return `[ERROR] monitor_start max_monitors_per_session reached: ${error.activeCount}/${error.limit} active monitors (starting/running). Call monitor_stop on a running monitor to free a slot; exited monitors don't count. Configure via monitor.max_monitors_per_session.`
-        }
-        if (usesNativeShell && error instanceof Error && error.message) {
-          return `[ERROR] monitor_start denied: ${error.message}`
         }
         return `[ERROR] monitor_start failed for label: ${args.label ?? "(manager-assigned label)"}`
       }

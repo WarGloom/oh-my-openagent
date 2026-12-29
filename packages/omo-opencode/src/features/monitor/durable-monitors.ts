@@ -1,7 +1,7 @@
 import type { log } from "../../shared"
 import {
+  MonitorTrackingUnavailableError,
   takeMonitorOwnership,
-  type DurableMonitorDiscardOptions,
   type DurableMonitorHost,
   type MonitorOwner,
   type StoredMonitor,
@@ -22,23 +22,26 @@ export class DurableMonitors {
     private readonly logger: typeof log,
   ) {}
 
+  canTrackSession(): boolean {
+    return this.host.canTrackSession?.() === true && this.host.track !== undefined
+  }
+
   async start(
     monitor: Omit<StoredMonitor, "shellID" | "deliveredSeq" | "batchSeq" | "ended">,
     env: Readonly<Record<string, string>> | undefined,
-    options?: { readonly toolContext?: unknown },
   ): Promise<MonitoredProcess> {
-    const { id, command, maxRuntimeMs, hostManagedExit } = monitor
-    const shellID = await this.host.start({
-      id,
-      command,
-      env,
-      maxRuntimeMs,
-      ...(hostManagedExit ? { useNativeShellJob: true } : {}),
-      ...(options?.toolContext !== undefined ? { toolContext: options.toolContext } : {}),
-    })
+    const isChildOwned = monitor.supervisorSessionId !== undefined
+    if (isChildOwned && !this.canTrackSession()) {
+      throw new MonitorTrackingUnavailableError("Host does not support tracking subagent monitors")
+    }
+    const { id, command, maxRuntimeMs } = monitor
+    const shellID = await this.host.start({ id, command, env, maxRuntimeMs })
     const stored: StoredMonitor = { ...monitor, shellID, deliveredSeq: 0, batchSeq: 0 }
     try {
       await this.host.save(stored)
+      if (isChildOwned) {
+        await this.host.track!(stored)
+      }
     } catch (error) {
       await this.host.discard(stored)
       throw error
@@ -55,16 +58,23 @@ export class DurableMonitors {
     const restored: RestoredMonitor[] = []
     for (const stored of await this.host.load()) {
       this.entries.set(stored.id, stored)
-      if (stored.ended || !(await this.sessionExists(stored))) this.end(stored.id)
-      else restored.push({ stored, process: this.follow(stored) })
+      if (stored.ended || !(await this.sessionExists(stored))) {
+        void this.end(stored.id)
+      } else {
+        if (stored.supervisorSessionId !== undefined && this.host.track) {
+          await this.host.track(stored).catch((error) => {
+            this.logger("[monitor] Failed to re-track restored subagent monitor", { monitorId: stored.id, error })
+          })
+        }
+        restored.push({ stored, process: this.follow(stored) })
+      }
     }
     return restored
   }
 
   settle(settled: MonitorSettlement): void {
     if (settled.ended) {
-      const entry = this.entries.get(settled.monitorId)
-      void this.end(settled.monitorId, entry?.hostManagedExit ? { keepShell: true } : undefined)
+      void this.end(settled.monitorId)
       return
     }
     const entry = this.entries.get(settled.monitorId)
@@ -79,12 +89,12 @@ export class DurableMonitors {
   }
 
   /** The session needs nothing more from this monitor. The record goes last, so an interrupted removal is repeated. */
-  end(id: MonitorId, options?: DurableMonitorDiscardOptions): Promise<void> {
+  end(id: MonitorId): Promise<void> {
     const entry = this.entries.get(id)
     if (!entry) return Promise.resolve()
     this.entries.delete(id)
     return this.write({ ...entry, ended: true })
-      .then(() => this.host.discard(entry, options))
+      .then(() => this.host.discard(entry))
       .catch((error) => this.logger("[monitor] Failed to remove a monitor process", { monitorId: id, error }))
   }
 

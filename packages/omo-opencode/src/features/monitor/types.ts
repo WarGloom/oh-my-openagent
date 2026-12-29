@@ -28,8 +28,6 @@ export interface OutputBatch {
   lines: OutputLine[]
   stillRunning: boolean
   readonly patternMatched?: true
-  /** Suppresses assistant wake for a terminal flush when the host already delivers the exit notice. */
-  readonly suppressReply?: true
 }
 
 export interface MonitorRecord {
@@ -51,10 +49,9 @@ export interface MonitorRecord {
 export interface MonitorManager {
   /** Resolves when the monitors that an earlier server or plugin instance started are listed again. */
   whenLoaded?(): Promise<void>
-  usesNativeShellPermission?(sessionId: string): Promise<boolean>
   onVisibleChange(listener: (sessionID: string) => void): () => void
   start(opts: MonitorStartOpts): Promise<MonitorRecord>
-  stop(id: MonitorId, options?: { readonly toolContext?: unknown }): Promise<void>
+  stop(id: MonitorId): Promise<void>
   list(sessionId: string): MonitorRecord[]
   get(id: MonitorId): MonitorRecord | undefined
   getOutput(id: MonitorId, opts: MonitorOutputQuery, ownerSessionId?: string): MonitorOutputResult
@@ -70,7 +67,6 @@ export interface MonitorStartOpts {
   matchPattern?: string
   parentSessionId: string
   parentMessageId?: string
-  toolContext?: unknown
 }
 
 export interface MonitorOutputQuery {

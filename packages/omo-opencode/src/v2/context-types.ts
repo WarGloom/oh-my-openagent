@@ -725,6 +725,7 @@ export type V2ShellCommands = {
     options?: V2RequestOptions,
   ) => Promise<{ readonly data: { readonly output: string; readonly cursor: number; readonly size: number } }>
   readonly remove: (input: { readonly id: string }) => Promise<void>
+  readonly track?: (input: { readonly id: string; readonly sessionID: string; readonly label: string }) => Promise<void>
 }
 
 export type V2ShellCreateEvent = { command: string; shell: string; env: Record<string, string | undefined> }

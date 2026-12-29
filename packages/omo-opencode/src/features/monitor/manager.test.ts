@@ -442,6 +442,61 @@ describe("MonitorManager", () => {
       expect(parentOwn.parentSessionId).toBe("parent")
       expect(spawnCalls).toEqual(["child-command", "sibling-command", "parent-own"])
     })
+
+    test("#when parent reads child monitor_output before delivery #then parent read does not acknowledge child output", async () => {
+      // given
+      const sessionParents = new Map([["child", "parent"]])
+      const acknowledged: Array<{ readonly lines: number; readonly terminal: boolean }> = []
+      const visible: string[] = []
+      let pushLine!: (chunk: Uint8Array) => void
+      const stdout = new ReadableStream<Uint8Array>({
+        start(controller) {
+          pushLine = (chunk) => controller.enqueue(chunk)
+        },
+      })
+      const manager = new MonitorManager({
+        pluginContext: unsafeTestValue({ client: {}, directory: "/repo" }),
+        deps: {
+          getSessionParent: async (sessionId) => sessionParents.get(sessionId),
+          spawnMonitoredProcess: () => ({
+            stdout,
+            stderr: new ReadableStream<Uint8Array>({ start() {} }),
+            exited: new Promise<ExitResult>(() => {}),
+            kill: () => {},
+          }),
+          createInjector: () => ({
+            queueBatch: () => {},
+            flushMonitor: async () => {},
+            acknowledgeOutput(_record, lines, terminal) {
+              acknowledged.push({ lines: lines.length, terminal })
+            },
+          }),
+          registerManagerForCleanup: () => {},
+          unregisterManagerForCleanup: () => {},
+          log: () => {},
+        },
+      })
+      manager.onVisibleChange((sessionID) => visible.push(sessionID))
+      const record = await startMonitor(manager, "child-watch", "child")
+
+      // when
+      pushLine(new TextEncoder().encode("TOKEN=42\n"))
+      await drainMicrotasks()
+      const parentRead = manager.getOutput(record.id, { stream: "all" }, "parent")
+
+      // then: parent read returns the line without acknowledging the child's output, and supervisor was notified
+      expect(parentRead.lines.map((l) => l.text)).toEqual(["TOKEN=42"])
+      expect(acknowledged).toEqual([])
+      expect(visible).toContain("child")
+      expect(visible).toContain("parent")
+
+      // when: child itself reads monitor_output
+      const childRead = manager.getOutput(record.id, { stream: "all" }, "child")
+
+      // then: child read DOES acknowledge
+      expect(childRead.lines.map((l) => l.text)).toEqual(["TOKEN=42"])
+      expect(acknowledged).toEqual([{ lines: 1, terminal: false }])
+    })
   })
 
   describe("#given a factory", () => {

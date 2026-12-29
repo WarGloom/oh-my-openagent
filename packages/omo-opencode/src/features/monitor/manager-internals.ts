@@ -21,7 +21,6 @@ export type MonitorPromptClient = PromptDispatchClient & InternalPromptDispatchA
 export interface MonitorInjector {
   queueBatch(record: MonitorRecord, batch: OutputBatch, firstRetainedMatch?: () => number): void
   flushMonitor(monitorId: string): Promise<void>
-  getPendingBatches?(monitorId: string): OutputBatch[]
   hasPendingTerminalOutput?(monitorId: string): boolean
   acknowledgeOutput?(record: MonitorRecord, lines: readonly OutputLine[], terminalObserved: boolean): void
   discardMonitor?(monitorId: string): void
@@ -32,7 +31,6 @@ export interface InternalMonitorState {
   record: MonitorRecord
   initiatorSessionId: string
   supervisorSessionId?: string
-  hostManagedExit?: true
   process: MonitoredProcess
   ring: MonitorRingBuffer
   batcher: MonitorBatcher
@@ -63,6 +61,8 @@ export interface MonitorManagerOptions {
   readonly nativeSteerDelivery?: boolean
   /** Absent where a monitor can only be a child process of this server. */
   readonly durableHost?: DurableMonitorHost
+  /** When true, subagent monitors require durable host tracking capability and fail closed without it. */
+  readonly requireChildTracking?: boolean
   config?: Partial<MonitorConfig>
   deps?: MonitorManagerDeps
 }

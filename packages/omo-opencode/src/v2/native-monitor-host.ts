@@ -1,23 +1,15 @@
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import {
-  NativeShellUnavailableError,
-  type DurableMonitorDiscardOptions,
+  MonitorTrackingUnavailableError,
   type DurableMonitorHost,
   type StoredMonitor,
 } from "../features/monitor/durable-host"
 import { KILL_GRACE_MS, killProcessGroup } from "../features/monitor/process"
 import { log } from "../shared/logger"
 import { tokenizeCommand } from "../tools/interactive-bash/tools"
-import type {
-  V2PluginContext,
-  V2Registration,
-  V2ShellCommands,
-  V2StorageDomain,
-  V2ToolExecuteContext,
-} from "./context-types"
+import type { V2PluginContext, V2Registration, V2ShellCommands, V2StorageDomain } from "./context-types"
 import { followShell, isShellNotFound } from "./native-monitor-source"
-import { getV2ToolExecuteContext } from "./tool-bridge"
 
 const PREFIX = "monitor/"
 const EXIT_POLL_MS = 100
@@ -32,7 +24,6 @@ const storedMonitor = z.object({
   parentSessionId: z.string(),
   initiatorSessionId: z.string(),
   supervisorSessionId: z.string().optional(),
-  hostManagedExit: z.literal(true).optional(),
   startedAt: z.number(),
   maxRuntimeMs: z.number(),
   deliveredSeq: z.number(),
@@ -49,8 +40,6 @@ function isMissingSession(error: unknown): boolean {
   )
 }
 
-const SAFE_SH_TOKEN = /^[A-Za-z0-9_./:@%+=,-]+$/
-
 /** A script that runs exactly the arguments of the tokenized command: the shell expands nothing in them. */
 export function quoteMonitorCommand(command: string): string {
   const argv = tokenizeCommand(command, true)
@@ -58,19 +47,9 @@ export function quoteMonitorCommand(command: string): string {
   return `exec -- ${argv.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ")}`
 }
 
-/**
- * Quotes tokenized arguments without shell expansion while leaving safe program/flag tokens unquoted so
- * the host shell permission scanner sees the real command name and flags instead of an `exec --` wrapper.
- */
-export function quoteNativeShellCommand(command: string): string {
-  const argv = tokenizeCommand(command, true)
-  if (argv.length === 0) throw new Error("Cannot spawn an empty monitor command")
-  return argv.map((arg) => (SAFE_SH_TOKEN.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`)).join(" ")
-}
-
 function shellCommands(context: V2PluginContext): V2ShellCommands | undefined {
-  const { create, get, output, remove } = context.shell ?? {}
-  return create && get && output && remove ? { create, get, output, remove } : undefined
+  const { create, get, output, remove, track } = context.shell ?? {}
+  return create && get && output && remove ? { create, get, output, remove, ...(track ? { track } : {}) } : undefined
 }
 
 class NativeMonitorHost implements DurableMonitorHost {
@@ -90,7 +69,6 @@ class NativeMonitorHost implements DurableMonitorHost {
   }
 
   async start(input: Parameters<DurableMonitorHost["start"]>[0]): Promise<string> {
-    if (input.useNativeShellJob) return this.startNativeShellJob(input)
     // The host derives a command's environment and shell itself, and its metadata would show a session's monitor as a
     // shell that the agent started. The hook replaces the placeholder with the monitor's own command and environment.
     const placeholder = `omo-monitor:${input.id}`
@@ -112,50 +90,19 @@ class NativeMonitorHost implements DurableMonitorHost {
     }
   }
 
-  private async startNativeShellJob(input: Parameters<DurableMonitorHost["start"]>[0]): Promise<string> {
-    const toolContext = getV2ToolExecuteContext(input.toolContext)
-    if (!toolContext) {
-      throw new NativeShellUnavailableError("Native background shell requires a V2 tool execution context")
+  canTrackSession(): boolean {
+    return this.shell.track !== undefined
+  }
+
+  async track(monitor: Pick<StoredMonitor, "shellID" | "parentSessionId" | "label">): Promise<void> {
+    if (!this.shell.track) {
+      throw new MonitorTrackingUnavailableError("Host does not support tracking subagent monitors")
     }
-    const tools = await this.context.tool.list()
-    const shellTool = tools.find((entry) => entry.name === "shell")
-    if (!shellTool) {
-      throw new NativeShellUnavailableError("The shell tool is not available for this agent")
-    }
-    const placeholder = `omo-monitor:${input.id}`
-    this.starting.set(placeholder, {
-      script: quoteNativeShellCommand(input.command),
-      env: { ...(input.env ?? process.env) },
+    await this.shell.track({
+      id: monitor.shellID,
+      sessionID: monitor.parentSessionId,
+      label: monitor.label,
     })
-    try {
-      await this.registerHook()
-      const result = await shellTool.execute(
-        {
-          command: placeholder,
-          background: true,
-          timeout: input.maxRuntimeMs,
-        },
-        {
-          ...toolContext,
-          progress: async () => {},
-        },
-      )
-      const metadataID = typeof result.metadata?.shellID === "string" ? result.metadata.shellID : undefined
-      const outputID =
-        typeof result.output === "object" &&
-        result.output !== null &&
-        "shellID" in result.output &&
-        typeof (result.output as { shellID?: unknown }).shellID === "string"
-          ? (result.output as { shellID: string }).shellID
-          : undefined
-      const shellID = metadataID ?? outputID
-      if (!shellID) {
-        throw new Error("Host shell tool did not return a background shellID")
-      }
-      return shellID
-    } finally {
-      this.starting.delete(placeholder)
-    }
   }
 
   attach(monitor: Pick<StoredMonitor, "shellID" | "maxRuntimeMs">) {
@@ -185,56 +132,27 @@ class NativeMonitorHost implements DurableMonitorHost {
     return this.storage.set(`${this.prefix}${monitor.id}`, { ...monitor })
   }
 
-  async discard(monitor: StoredMonitor, options?: DurableMonitorDiscardOptions): Promise<void> {
-    if (!options?.keepShell) {
-      const cancelledQuietly = monitor.hostManagedExit
-        ? await this.tryCancelNativeJob(monitor, options?.toolContext)
-        : false
-      if (!cancelledQuietly) {
-        const id = monitor.shellID
-        try {
-          const { data } = await this.shell.get({ id }, { signal: this.closed.signal })
-          if (data.status === "running" && data.pid !== undefined) {
-            killProcessGroup(data.pid, "SIGTERM")
-            const deadline = Date.now() + KILL_GRACE_MS
-            while (Date.now() < deadline) {
-              await delay(EXIT_POLL_MS, undefined, { signal: this.closed.signal })
-              if ((await this.shell.get({ id }, { signal: this.closed.signal })).data.status !== "running") break
-            }
-          }
-          await this.shell.remove({ id })
-        } catch (error) {
-          if (!isShellNotFound(error)) throw error
+  async discard(monitor: StoredMonitor): Promise<void> {
+    const id = monitor.shellID
+    try {
+      const { data } = await this.shell.get({ id }, { signal: this.closed.signal })
+      if (data.status === "running" && data.pid !== undefined) {
+        killProcessGroup(data.pid, "SIGTERM")
+        const deadline = Date.now() + KILL_GRACE_MS
+        while (Date.now() < deadline) {
+          await delay(EXIT_POLL_MS, undefined, { signal: this.closed.signal })
+          if ((await this.shell.get({ id }, { signal: this.closed.signal })).data.status !== "running") break
         }
       }
+    } catch (error) {
+      if (!isShellNotFound(error)) throw error
+    }
+    try {
+      await this.shell.remove({ id })
+    } catch (error) {
+      if (!isShellNotFound(error)) throw error
     }
     await this.storage.remove(`${this.prefix}${monitor.id}`)
-  }
-
-  private async tryCancelNativeJob(monitor: StoredMonitor, toolContext: unknown): Promise<boolean> {
-    try {
-      const tools = await this.context.tool.list()
-      const cancelTool = tools.find((entry) => entry.name === "cancel")
-      if (!cancelTool) return false
-      const callerCtx = getV2ToolExecuteContext(toolContext)
-      const cancelCtx: V2ToolExecuteContext = {
-        sessionID: monitor.parentSessionId,
-        agent: callerCtx?.agent ?? "",
-        messageID: callerCtx?.messageID ?? "",
-        id: callerCtx?.id ?? "",
-        signal: callerCtx?.signal ?? this.closed.signal,
-        progress: async () => {},
-      }
-      await cancelTool.execute({ ids: [monitor.shellID] }, cancelCtx)
-      return true
-    } catch (error) {
-      log("[v2] Falling back to direct shell stop after native job cancel failed", {
-        monitorId: monitor.id,
-        shellID: monitor.shellID,
-        error: String(error),
-      })
-      return false
-    }
   }
 
   async sessionExists(sessionID: string): Promise<boolean> {

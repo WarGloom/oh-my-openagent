@@ -129,6 +129,7 @@ export function createManagers(args: {
               environment: getV2SessionEnvironment(ctx),
               nativeSteerDelivery: true,
               durableHost: getV2MonitorHost(ctx),
+              requireChildTracking: true,
               deps: { getSessionParent: getV2SessionParent(ctx) },
             }
           : {}),

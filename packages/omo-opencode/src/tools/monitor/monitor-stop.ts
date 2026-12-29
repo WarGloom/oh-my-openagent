@@ -41,7 +41,7 @@ export function createMonitorStop(manager: MonitorManager, _ctx?: unknown): Tool
       }
 
       stoppedMonitorIds.add(args.monitor_id)
-      await manager.stop(args.monitor_id, { toolContext })
+      await manager.stop(args.monitor_id)
 
       return formatResult({ status: "stopped", monitor_id: args.monitor_id })
     },

@@ -2,7 +2,7 @@ import { registerManagerForCleanup, unregisterManagerForCleanup } from "../backg
 import { log } from "../../shared"
 import type { SchedulerDeps, TimerHandle } from "./batcher"
 import { MonitorBatcher } from "./batcher"
-import type { StoredMonitor } from "./durable-host"
+import { MonitorTrackingUnavailableError, type StoredMonitor } from "./durable-host"
 import { DurableMonitors } from "./durable-monitors"
 import { createMonitorFilter, type MonitorFilter } from "./filter"
 import {
@@ -42,7 +42,6 @@ type MonitorTracking = {
   readonly record: Omit<MonitorRecord, "status" | "counters">
   readonly initiatorSessionId: string
   readonly supervisorSessionId?: string
-  readonly hostManagedExit?: true
   readonly process: MonitoredProcess
   readonly filter: MonitorFilter
   readonly resume?: Pick<StoredMonitor, "deliveredSeq" | "batchSeq">
@@ -91,11 +90,6 @@ export class MonitorManager implements MonitorManagerContract {
     return this.loaded
   }
 
-  async usesNativeShellPermission(sessionId: string): Promise<boolean> {
-    if (!this.durable || !this.options.deps?.getSessionParent) return false
-    return (await this.options.deps.getSessionParent(sessionId)) !== undefined
-  }
-
   start(opts: MonitorStartOpts): Promise<MonitorRecord> {
     const started = this.startMonitor(opts)
     this.starting.add(started)
@@ -122,9 +116,14 @@ export class MonitorManager implements MonitorManagerContract {
       ? await this.options.deps.getSessionParent(opts.parentSessionId)
       : undefined
     const isSubagent = trustedParent !== undefined
+    if (
+      isSubagent &&
+      (this.durable ? !this.durable.canTrackSession() : this.options.requireChildTracking === true)
+    ) {
+      throw new MonitorTrackingUnavailableError("Host does not support tracking subagent monitors")
+    }
     const ownerSessionId = opts.parentSessionId
     const supervisorSessionId = trustedParent
-    const hostManagedExit = isSubagent && this.durable !== undefined ? (true as const) : undefined
     const env = this.options.environment ? await this.options.environment(opts.parentSessionId) : undefined
     if (this.stopping) throw new Error("The monitor manager was replaced")
     this.assertSessionCapacity(ownerSessionId)
@@ -148,53 +147,27 @@ export class MonitorManager implements MonitorManagerContract {
               ...(opts.matchPattern === undefined ? {} : { matchPattern: opts.matchPattern }),
               initiatorSessionId,
               ...(supervisorSessionId !== undefined ? { supervisorSessionId } : {}),
-              ...(hostManagedExit ? { hostManagedExit } : {}),
               startedAt: record.startedAt.getTime(),
               maxRuntimeMs,
             },
             env,
-            { toolContext: opts.toolContext },
           ),
         )
       : spawnMonitorProcess(this.options.deps, { command: opts.command, maxRuntimeMs, env })
-    return this.track({
-      record,
-      initiatorSessionId,
-      supervisorSessionId,
-      hostManagedExit,
-      process,
-      filter: filterResult.filter,
-    })
+    return this.track({ record, initiatorSessionId, supervisorSessionId, process, filter: filterResult.filter })
   }
 
   private async restore(durable: DurableMonitors): Promise<void> {
     try {
       for (const { stored, process } of await durable.takeOver(this)) {
-        const {
-          id,
-          command,
-          label,
-          mode,
-          parentSessionId,
-          initiatorSessionId,
-          supervisorSessionId,
-          hostManagedExit,
-          matchPattern,
-        } = stored
+        const { id, command, label, mode, parentSessionId, initiatorSessionId, supervisorSessionId, matchPattern } =
+          stored
         const { filter, error } = createMonitorFilter(matchPattern, {
           patternMaxLength: Math.max(this.config.pattern_max_length, matchPattern?.length ?? 0),
         })
         if (!filter) throw new Error(`Stored match pattern of ${id} was rejected: ${error}`)
         const record = { id, command, label, mode, parentSessionId, startedAt: new Date(stored.startedAt) }
-        this.track({
-          record,
-          initiatorSessionId,
-          supervisorSessionId,
-          hostManagedExit,
-          process,
-          filter,
-          resume: stored,
-        })
+        this.track({ record, initiatorSessionId, supervisorSessionId, process, filter, resume: stored })
       }
     } catch (error) {
       this.logger("[monitor] Failed to restore monitors", { error })
@@ -222,7 +195,6 @@ export class MonitorManager implements MonitorManagerContract {
       record,
       initiatorSessionId: input.initiatorSessionId,
       supervisorSessionId: input.supervisorSessionId,
-      hostManagedExit: input.hostManagedExit,
       monitoredProcess: input.process,
       filter: input.filter,
       ring,
@@ -234,14 +206,10 @@ export class MonitorManager implements MonitorManagerContract {
     })
 
     this.addMonitor(state)
-    observeProcessExit(
-      state,
-      this.logger,
-      (parentSessionId) => this.enforceTerminalRetention(parentSessionId),
-      (monitorId) => {
-        void this.durable?.end(monitorId, { keepShell: true })
-      },
-    )
+    observeProcessExit(state, this.logger, (terminalState) => {
+      this.enforceTerminalRetention(terminalState.record.parentSessionId)
+      this.notifyStateVisibleChange(terminalState)
+    })
     return { ...record }
   }
 
@@ -268,7 +236,7 @@ export class MonitorManager implements MonitorManagerContract {
     })
   }
 
-  async stop(id: MonitorId, options?: { readonly toolContext?: unknown }): Promise<void> {
+  async stop(id: MonitorId): Promise<void> {
     const state = this.monitors.get(id)
     if (!state) {
       return
@@ -287,11 +255,12 @@ export class MonitorManager implements MonitorManagerContract {
     state.pipeline.stop()
     if (this.durable) {
       state.process.detach?.()
-      await this.durable.end(id, { toolContext: options?.toolContext })
+      await this.durable.end(id)
     } else {
       state.process.kill("SIGTERM")
     }
     this.enforceTerminalRetention(state.record.parentSessionId)
+    this.notifyStateVisibleChange(state)
   }
 
   list(sessionId: string): MonitorRecord[] {
@@ -348,7 +317,9 @@ export class MonitorManager implements MonitorManagerContract {
     if (ownerSessionId === undefined) return output
     const { status, exitCode, signal, terminationReason, maxRuntimeMs } = state.record
     const terminalObserved = this.isTerminalStatus(status)
-    state.injector.acknowledgeOutput?.(state.record, output.lines, terminalObserved)
+    if (ownerSessionId === state.record.parentSessionId) {
+      state.injector.acknowledgeOutput?.(state.record, output.lines, terminalObserved)
+    }
     return terminalObserved ? { ...output, status, exitCode, signal, terminationReason, maxRuntimeMs } : output
   }
 
@@ -407,10 +378,14 @@ export class MonitorManager implements MonitorManagerContract {
       await this.durable.flush()
       await this.durable.close()
     }
-    const parentSessionIDs = [...this.monitorsByParentSession.keys()]
+    const affectedSessionIDs = new Set<string>(this.monitorsByParentSession.keys())
+    for (const state of states) {
+      if (state.supervisorSessionId) affectedSessionIDs.add(state.supervisorSessionId)
+      if (state.initiatorSessionId) affectedSessionIDs.add(state.initiatorSessionId)
+    }
     this.monitors.clear()
     this.monitorsByParentSession.clear()
-    for (const sessionID of parentSessionIDs) this.notifyVisibleChange(sessionID)
+    for (const sessionID of affectedSessionIDs) this.notifyVisibleChange(sessionID)
     this.unregisterCleanup(this)
   }
 
@@ -448,12 +423,19 @@ export class MonitorManager implements MonitorManagerContract {
     this.scheduledFlushTimers.delete(monitorId)
   }
 
+  private notifyStateVisibleChange(state: InternalMonitorState): void {
+    const notified = new Set<string>([state.record.parentSessionId])
+    if (state.supervisorSessionId) notified.add(state.supervisorSessionId)
+    if (state.initiatorSessionId) notified.add(state.initiatorSessionId)
+    for (const sessionID of notified) this.notifyVisibleChange(sessionID)
+  }
+
   private addMonitor(state: InternalMonitorState): void {
     this.monitors.set(state.record.id, state)
     const ids = this.monitorsByParentSession.get(state.record.parentSessionId) ?? new Set<MonitorId>()
     ids.add(state.record.id)
     this.monitorsByParentSession.set(state.record.parentSessionId, ids)
-    this.notifyVisibleChange(state.record.parentSessionId)
+    this.notifyStateVisibleChange(state)
   }
 
   /** Counts a monitor against its session's limit while the host still starts it. */
@@ -495,7 +477,7 @@ export class MonitorManager implements MonitorManagerContract {
     this.durable?.end(id)
     const sessionId = state.record.parentSessionId
     const ids = this.monitorsByParentSession.get(sessionId)
-    this.notifyVisibleChange(sessionId)
+    this.notifyStateVisibleChange(state)
     if (!ids) {
       return
     }
@@ -522,7 +504,6 @@ export class MonitorManager implements MonitorManagerContract {
         this.removeMonitor(oldest)
       }
     }
-    this.notifyVisibleChange(sessionId)
   }
 
   private flushSessionMonitors(sessionId: string): void {
