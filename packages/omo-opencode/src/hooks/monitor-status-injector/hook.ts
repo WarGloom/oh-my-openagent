@@ -88,7 +88,7 @@ function formatMonitorRecord(record: MonitorRecord): string {
 }
 
 function buildStatusLine(records: MonitorRecord[]): string {
-  return `${MONITOR_STATUS_PREFIX} ${records.map(formatMonitorRecord).join(", ")} - call monitor_stop to stop`
+  return `${MONITOR_STATUS_PREFIX} ${records.map(formatMonitorRecord).join(", ")} (status only; no action required)`
 }
 
 function createInjectedMessage(sessionID: string, statusLine: string): MessageWithParts {

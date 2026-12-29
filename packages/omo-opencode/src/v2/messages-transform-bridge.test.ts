@@ -159,7 +159,7 @@ describe("messages transform bridge", () => {
     // then
     expect(event.messages).toHaveLength(2)
     expect(event.messages[0]?.content).toEqual([
-      { type: "text", text: "Active monitors: mon_1 (watch, running, 0 matched) - call monitor_stop to stop" },
+      { type: "text", text: "Active monitors: mon_1 (watch, running, 0 matched) (status only; no action required)" },
     ])
   })
 

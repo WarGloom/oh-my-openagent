@@ -96,7 +96,7 @@ it("#given a V2 monitor #when it starts and stops #then the instruction entry re
       { action: "put", sessionID: "ses_1", key: "omo.monitor-status" },
       { action: "remove", sessionID: "ses_1", key: "omo.monitor-status" },
     ])
-    expect(calls[0]?.value).toBe("Active monitors: mon_1 (watch, running, 0 matched) - call monitor_stop to stop")
+    expect(calls[0]?.value).toBe("Active monitors: mon_1 (watch, running, 0 matched) (status only; no action required)")
   } finally {
     await cleanup()
     expect(listeners.size).toBe(0)
@@ -171,7 +171,7 @@ it("#given a long monitor label #when V2 refreshes status #then the host accepts
     expect(values).toHaveLength(1)
     expect(Buffer.byteLength(JSON.stringify(values[0]), "utf8")).toBeLessThanOrEqual(256 * 1024)
     expect(values[0]).toContain("mon_1")
-    expect(values[0]).toContain("monitor_stop")
+    expect(values[0]).toContain("(status only; no action required)")
     expect(values[0]).not.toContain("\ufffd")
   } finally {
     await cleanup()

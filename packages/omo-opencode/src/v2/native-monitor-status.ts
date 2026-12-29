@@ -6,7 +6,7 @@ import { getV2DashboardOwners } from "./create-plugin-input"
 
 const MONITOR_STATUS_KEY = "omo.monitor-status"
 const MAX_INSTRUCTION_VALUE_BYTES = 256 * 1024
-const TRUNCATED_SUFFIX = " ... [truncated; use monitor_list for all] - call monitor_stop to stop"
+const TRUNCATED_SUFFIX = " ... [truncated; use monitor_list for all] (status only; no action required)"
 
 function boundStatus(value: string): string {
   if (Buffer.byteLength(JSON.stringify(value), "utf8") <= MAX_INSTRUCTION_VALUE_BYTES) return value
